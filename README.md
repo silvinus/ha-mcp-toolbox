@@ -60,3 +60,9 @@ Un plugin peut aussi exposer `sensors()`. Les valeurs sont publiées via MQTT di
 OPTIONS_PATH=test_options.json SHARE_TOOLS=share-example PORT=18765 python mcp_toolbox/server.py
 python dev/test_client.py http://127.0.0.1:18765 <token>
 ```
+
+---
+
+# Claude routines — app Home Assistant
+
+Dossier `claude_routines/` : lance Claude Code (`claude -p`) à heure fixe sur le Pi, avec un panneau de suivi dans HA. Les consignes, le planning et les jetons restent dans le dossier de config de l'app sur le Pi, jamais dans ce dépôt. Voir [claude_routines/DOCS.md](claude_routines/DOCS.md).

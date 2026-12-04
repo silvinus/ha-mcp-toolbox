@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claude routines</title>
+<style>
+  :root { color-scheme: light dark; --bg: #f6f7f9; --card: #fff; --fg: #1b1f24; --muted: #667085; --line: #e3e6ea; --ok: #1f9d55; --ko: #d64545; --run: #2f6fde; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #111418; --card: #1a1f25; --fg: #e6e8eb; --muted: #9aa4b2; --line: #2a313a; } }
+  body { margin: 0; font: 15px/1.45 system-ui, sans-serif; background: var(--bg); color: var(--fg); }
+  main { max-width: 980px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 20px; margin: 4px 0 2px; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .warn { background: #fff3cd; color: #6b4e00; border-radius: 8px; padding: 8px 12px; margin: 10px 0; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin: 12px 0; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: baseline; }
+  .name { font-weight: 600; font-size: 16px; }
+  .pill { font-size: 12px; padding: 1px 8px; border-radius: 99px; border: 1px solid var(--line); }
+  .ok { color: var(--ok); } .ko { color: var(--ko); } .run { color: var(--run); }
+  button { font: inherit; padding: 4px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
+  button:hover { border-color: var(--run); }
+  pre { white-space: pre-wrap; word-break: break-word; background: var(--bg); border-radius: 8px; padding: 10px; max-height: 60vh; overflow: auto; font-size: 13px; }
+  select { font: inherit; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Claude routines</h1>
+  <div class="muted" id="meta"></div>
+  <div id="alerts"></div>
+  <div id="list"></div>
+  <div class="card" id="viewer" hidden>
+    <div class="row"><span class="name" id="vtitle"></span><select id="vfiles"></select><button id="vclose">Fermer</button></div>
+    <pre id="vbody"></pre>
+  </div>
+</main>
+<script>
+const $ = (s) => document.querySelector(s);
+const fmt = (iso) => iso ? new Date(iso).toLocaleString("fr-FR", { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "—";
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+async function refresh() {
+  const s = await (await fetch("api/status")).json();
+  $("#meta").textContent = `Fuseau ${s.tz} · MCP : ${s.mcp.length ? s.mcp.join(", ") : "aucun"}` + (s.queue.length ? ` · en attente : ${s.queue.join(", ")}` : "");
+  const alerts = [];
+  if (!s.token) alerts.push("Option <b>claude_oauth_token</b> vide : renseigner le jeton de <code>claude setup-token</code> dans la configuration de l'app.");
+  if (s.error) alerts.push(esc(s.error));
+  if (!s.routines.length && !s.error) alerts.push("Aucune routine : écrire <code>routines/routines.json</code> dans le dossier de config de l'app (voir la documentation).");
+  $("#alerts").innerHTML = alerts.map((a) => `<div class="warn">${a}</div>`).join("");
+  $("#list").innerHTML = s.routines.map((r) => {
+    const isRunning = s.running?.name === r.name;
+    const l = r.last;
+    const status = isRunning ? `<span class="pill run">en cours depuis ${fmt(s.running.started)}</span>`
+      : l ? `<span class="pill ${l.ok ? "ok" : "ko"}">${l.ok ? "OK" : "échec"} · ${fmt(l.ended)}</span>` : `<span class="pill">jamais lancée</span>`;
+    const cond = r.if_state ? ` · si ${esc(r.if_state.entity)} ∈ ${esc((r.if_state.in ?? [r.if_state.equals]).join(", "))}` : "";
+    return `<div class="card">
+      <div class="row"><span class="name">${esc(r.name)}</span>${status}
+        <span class="muted">${r.enabled ? `<code>${esc(r.cron ?? "manuelle")}</code>${cond} · prochaine : ${fmt(r.next)}` : "désactivée"}</span></div>
+      ${l ? `<pre>${esc(l.result || l.exit)}</pre>` : ""}
+      <div class="row">
+        ${isRunning ? `<button data-stop="${esc(r.name)}">Arrêter</button>` : `<button data-run="${esc(r.name)}">Lancer maintenant</button>`}
+        <button data-logs="${esc(r.name)}">Journaux</button>
+      </div></div>`;
+  }).join("");
+}
+
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.dataset.run) { await fetch(`api/run/${b.dataset.run}`, { method: "POST" }); refresh(); }
+  if (b.dataset.stop) { await fetch(`api/stop/${b.dataset.stop}`, { method: "POST" }); refresh(); }
+  if (b.dataset.logs) {
+    const files = await (await fetch(`api/logs/${b.dataset.logs}`)).json();
+    $("#vtitle").textContent = `Journaux · ${b.dataset.logs}`;
+    $("#vfiles").innerHTML = files.map((f) => `<option>${esc(f)}</option>`).join("");
+    $("#viewer").hidden = false;
+    showLog();
+  }
+  if (b.id === "vclose") $("#viewer").hidden = true;
+});
+async function showLog() {
+  const f = $("#vfiles").value;
+  $("#vbody").textContent = f ? await (await fetch(`api/log/${f}`)).text() : "Aucun journal.";
+}
+$("#vfiles").addEventListener("change", showLog);
+refresh();
+setInterval(refresh, 10000);
+</script>
+</body>
+</html>

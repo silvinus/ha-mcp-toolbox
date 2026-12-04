@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Entry point: options -> environment, then the scheduler / ingress server.
+set -euo pipefail
+OPT=/data/options.json
+opt() { jq -r --arg k "$1" '.[$k] // "" | tostring' "$OPT"; }
+
+export CLAUDE_CODE_OAUTH_TOKEN="$(opt claude_oauth_token)"
+export TZ="$(opt timezone)"; [ -n "$TZ" ] || export TZ=Europe/Paris
+export ROUTINES_MODEL="$(opt model)"
+export NOTIFY_SERVICE="$(opt notify_service)"
+export ROUTINES_TIMEOUT_MIN="$(opt default_timeout_minutes)"
+export HOME=/data/home
+export DISABLE_AUTOUPDATER=1
+export DISABLE_TELEMETRY=1
+export DISABLE_ERROR_REPORTING=1
+mkdir -p "$HOME" /config/routines /config/logs
+
+if [ -z "$CLAUDE_CODE_OAUTH_TOKEN" ]; then
+  echo "[claude-routines] option claude_oauth_token vide : les routines ne pourront pas tourner (lancer 'claude setup-token' sur un PC et coller le jeton)."
+fi
+echo "[claude-routines] $(claude --version 2>/dev/null || echo 'claude introuvable'), TZ=$TZ"
+exec node /app/server.mjs

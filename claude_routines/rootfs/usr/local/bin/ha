@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Small Home Assistant client for the routines (core REST API via the Supervisor).
+#   ha state <entity_id>                     current state + attributes
+#   ha call <domain.service> ['<json>']      call a service
+#   ha call -r <domain.service> ['<json>']   same, returning the service response
+#   ha items <todo.entity> [needs_action|completed]   items of a to-do list
+#   ha notify '<json>'                       notify.<notify_service option>
+#   ha get <api path>                        raw GET, e.g. ha get states
+set -euo pipefail
+API="http://supervisor/core/api"
+: "${SUPERVISOR_TOKEN:?SUPERVISOR_TOKEN absent}"
+AUTH="Authorization: Bearer ${SUPERVISOR_TOKEN}"
+JSON="Content-Type: application/json"
+
+usage() { sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+post() { curl -sS --fail-with-body -H "$AUTH" -H "$JSON" -X POST --data-binary "$2" "$API/$1"; }
+
+cmd="${1:-}"; shift || true
+case "$cmd" in
+  state)
+    [ $# -ge 1 ] || usage
+    curl -sS --fail-with-body -H "$AUTH" "$API/states/$1" | jq -c '{entity_id, state, attributes, last_changed}'
+    ;;
+  call)
+    ret=""
+    if [ "${1:-}" = "-r" ]; then ret="?return_response"; shift; fi
+    [ $# -ge 1 ] || usage
+    svc="$1"; data="${2:-}"; [ -n "$data" ] || data='{}'
+    case "$svc" in *.*) ;; *) echo "service attendu sous la forme domaine.service" >&2; exit 2 ;; esac
+    out="$(post "services/${svc%%.*}/${svc#*.}${ret}" "$data")"
+    if [ -n "$ret" ]; then echo "$out" | jq -c '.service_response'; else echo "ok"; fi
+    ;;
+  items)
+    [ $# -ge 1 ] || usage
+    body="$(jq -nc --arg e "$1" --arg s "${2:-}" '{entity_id: $e} + (if $s == "" then {} else {status: $s} end)')"
+    post "services/todo/get_items?return_response" "$body" | jq -c --arg e "$1" '.service_response[$e].items'
+    ;;
+  notify)
+    [ $# -ge 1 ] || usage
+    : "${NOTIFY_SERVICE:?option notify_service vide}"
+    post "services/notify/${NOTIFY_SERVICE}" "$1" >/dev/null && echo "ok"
+    ;;
+  get)
+    [ $# -ge 1 ] || usage
+    curl -sS --fail-with-body -H "$AUTH" "$API/${1#/}"
+    ;;
+  *) usage ;;
+esac
