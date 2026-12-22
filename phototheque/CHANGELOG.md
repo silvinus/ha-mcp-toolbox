@@ -1,5 +1,11 @@
 # Journal
 
+## 0.2.0
+
+- Onglet « À trier » : dire si une personne est sur une photo, avec de gros boutons, et garder les photos presque noires.
+- Nommer un groupe de visages, le réunir avec une personne déjà connue, renommer un album (le dossier du NAS garde son nom).
+- Les réponses sont gardées sur le Pi et appliquées par le PC dès qu'il est allumé. Elles peuvent être annulées.
+
 ## 0.1.3
 
 - Diaporama TV : montre aussi les vidéos mp4 quand le NAS est allumé (3 minutes au plus chacune).

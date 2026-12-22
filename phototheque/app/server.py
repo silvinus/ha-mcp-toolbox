@@ -19,6 +19,7 @@ from pathlib import Path, PurePosixPath
 import aiohttp
 from aiohttp import web
 
+from edits import Edits
 from nas import Nas, NasError
 from sensors import Publisher
 from store import MEDIA, VIDEOS, Store, clean_name
@@ -50,6 +51,7 @@ class App:
     def __init__(self, options, nas=None):
         self.opt = options
         self.store = Store(ROOT)
+        self.edits = Edits(self.store.db)
         for name in ("uploads", "cache", *KINDS):
             (ROOT / name).mkdir(parents=True, exist_ok=True)
         self.nas = nas or Nas(options.get("nas_host") or "", options.get("nas_user") or "root", DATA)
@@ -171,22 +173,28 @@ class App:
     def build_library(self):
         """Compact description of the sorted photos, compressed once and served as is."""
         file = ROOT / "snapshot.db"
-        photos, people, index = [], [], {}
+        photos, people, index, check, dark, undo = [], [], {}, [], [], None
         if file.exists():
             missing = self.store.missing()
             with closing(sqlite3.connect(f"file:{file.as_posix()}?mode=ro", uri=True)) as db:
-                for sha1, path, taken, sure, album, place, group, best in db.execute(
-                        "SELECT sha1, path, taken_at, sure, album, place, burst, best FROM photos ORDER BY taken_at, path"):
+                for sha1, path, taken, sure, album, place, group, best, black in db.execute(
+                        "SELECT sha1, path, taken_at, sure, album, place, burst, best, dark FROM photos ORDER BY taken_at, path"):
                     if path in missing or sha1 in index:
                         continue
                     index[sha1] = len(photos)
                     photos.append([sha1, taken, sure, album, place, group, best,
                                    int(PurePosixPath(path).suffix.lower() in VIDEOS), path])
-                for ident, name in db.execute("SELECT id, name FROM people ORDER BY name"):
+                    if black:
+                        dark.append(index[sha1])
+                for ident, name, ref in db.execute("SELECT id, name, ref FROM people ORDER BY name"):
                     on = sorted({index[r[0]] for r in db.execute("SELECT sha1 FROM presence WHERE person=?", (ident,)) if r[0] in index})
                     if on:
-                        people.append({"id": ident, "name": name, "photos": on})
-        raw = json.dumps({"photos": photos, "people": people}, ensure_ascii=False).encode()
+                        people.append({"id": ident, "name": name, "ref": ref, "photos": on})
+                    ask = [index[r[0]] for r in db.execute("SELECT sha1 FROM to_check WHERE person=?", (ident,)) if r[0] in index]
+                    if ask:
+                        check.append({"ref": ref, "photos": sorted(set(ask))})
+                undo = next(({"edit": r[0], "label": r[1]} for r in db.execute("SELECT id, label FROM last_edit")), None)
+        raw = json.dumps({"photos": photos, "people": people, "check": check, "dark": dark, "undo": undo}, ensure_ascii=False).encode()
         self.library, self.library_tag = gzip.compress(raw, 5), f'"{hashlib.sha1(raw).hexdigest()}"'
 
     def path_of(self, sha1):
@@ -247,7 +255,18 @@ class App:
         return web.FileResponse(HERE / "index.html", headers={"Cache-Control": "no-cache"})
 
     async def api_state(self, request):
-        return web.json_response({**self.state(), "waiting": self.store.waiting()})
+        return web.json_response({**self.state(), "waiting": self.store.waiting(), "edits": self.edits.list()})
+
+    async def edit(self, request):
+        try:
+            self.edits.add(await request.json())
+        except OverflowError:
+            raise web.HTTPTooManyRequests(text="Trop de réponses attendent déjà le PC : allume-le d'abord.")
+        return web.json_response({"edits": self.edits.list()})
+
+    async def edit_cancel(self, request):
+        gone = self.edits.cancel(request.match_info["id"])
+        return web.json_response({"cancelled": gone, "edits": self.edits.list()})
 
     async def api_library(self, request):
         if self.library is None:
@@ -483,7 +502,14 @@ class App:
 
     async def agent_todo(self, request):
         rows = self.store.to_sort(self.nas_online)
-        return web.json_response({"nas": self.nas_online, "todo": [dict(r) for r in rows], "missing": sorted(self.store.missing())})
+        return web.json_response({"nas": self.nas_online, "todo": [dict(r) for r in rows], "snapshot": (ROOT / "snapshot.db").exists(), "missing": sorted(self.store.missing())})
+
+    async def agent_edits(self, request):
+        return web.json_response({"edits": self.edits.take()})
+
+    async def agent_edits_done(self, request):
+        self.edits.done([(str(i), e) for i, e in (await request.json())["results"]])
+        return web.json_response({})
 
     async def agent_hello(self, request):
         self.pc_job = str((await request.json()).get("job") or "")[:200] or None
@@ -538,9 +564,11 @@ class App:
                 if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                     raise sqlite3.DatabaseError("damaged")
                 count = db.execute("SELECT COUNT(*) FROM photos").fetchone()[0]
-                db.execute("SELECT sha1, path, bytes, taken_at, sure, album, place, burst, best FROM photos LIMIT 1").fetchone()
+                db.execute("SELECT sha1, path, bytes, taken_at, sure, album, place, burst, best, dark FROM photos LIMIT 1").fetchone()
                 db.execute("SELECT person, sha1 FROM presence LIMIT 1").fetchone()
-                db.execute("SELECT id, name, face FROM people LIMIT 1").fetchone()
+                db.execute("SELECT id, name, face, ref FROM people LIMIT 1").fetchone()
+                db.execute("SELECT person, sha1 FROM to_check LIMIT 1").fetchone()
+                db.execute("SELECT id, label FROM last_edit LIMIT 1").fetchone()
         except sqlite3.DatabaseError as error:
             partial.unlink(missing_ok=True)
             raise web.HTTPBadRequest(text=f"snapshot refused: {error}") from error
@@ -583,6 +611,7 @@ class App:
             web.get("/", self.index), web.get("/api/state", self.api_state), web.get("/api/library", self.api_library),
             web.get("/{kind:thumb|view}/" + sha1, self.image), web.get(r"/face/{id:\d+}", self.face),
             web.get("/api/original/" + sha1, self.api_original),
+            web.post("/api/edits", self.edit), web.post("/api/edits/{id:[0-9a-f]{24}}/cancel", self.edit_cancel),
             web.post("/api/upload", self.upload_start), web.post("/api/upload/{id}", self.upload_chunk),
             web.post("/api/upload/{id}/finish", self.upload_finish), web.post("/api/nas-key", self.nas_key),
             web.get("/api/players", self.players), web.post("/api/tv", self.tv_start), web.post("/api/tv/stop", self.tv_stop)])
@@ -593,7 +622,7 @@ class App:
         sha1 = r"{sha1:[0-9a-f]{40}}"
         app.add_routes([
             web.get("/tv/{key}/" + sha1 + ".jpg", self.tv_image), web.get("/tv/{key}/" + sha1 + ".mp4", self.tv_video),
-            web.get("/agent/todo", self.agent_todo),
+            web.get("/agent/todo", self.agent_todo), web.get("/agent/edits", self.agent_edits), web.post("/agent/edits", self.agent_edits_done),
             web.post("/agent/hello", self.agent_hello), web.get("/agent/file", self.agent_file),
             web.post("/agent/sorted", self.agent_sorted), web.get("/agent/media/{kind:thumb|view}", self.agent_media_list),
             web.put("/agent/media/{kind:thumb|view}/" + sha1, self.agent_media_put), web.put("/agent/snapshot", self.agent_snapshot)])

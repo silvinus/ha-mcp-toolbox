@@ -28,6 +28,10 @@ body:has(#show[open]){overflow:hidden}#show{position:fixed;inset:0;z-index:9;bor
 .side{position:absolute;top:calc(50% - 32px);height:64px!important}#prev{left:6px}#next{right:6px}
 #cap{position:absolute;left:0;right:0;bottom:0;margin:0;padding:24px 14px calc(12px + env(safe-area-inset-bottom));background:linear-gradient(#0000,#000b);font-size:14px;pointer-events:none}
 #show.playing .tools,#show.playing .side{opacity:0;transition:opacity .4s}#show.playing.touched .tools,#show.playing.touched .side{opacity:1}
+.face{width:84px;height:84px;border-radius:50%;object-fit:cover;flex:none}.chips{display:flex;gap:6px;overflow-x:auto;padding:2px 0;scrollbar-width:none}.chips .btn{white-space:nowrap}form.bar input{flex:1 1 180px}
+.ask{display:flex;flex-direction:column;gap:8px;height:calc(100dvh - 72px);max-width:900px;margin:auto}.ask .who{display:flex;gap:12px;align-items:center}.ask .face{width:52px;height:52px}.ask h2{margin:0}.ask .pic{flex:1;min-height:0;padding:0;border:0;background:#000;border-radius:10px;overflow:hidden;cursor:zoom-in}.ask .pic img{width:100%;height:100%;object-fit:contain;display:block}.ask p{margin:0}
+.big{display:grid;grid-template-columns:1fr auto 1fr;gap:8px;padding-bottom:env(safe-area-inset-bottom)}.big .btn{min-height:60px;font-size:18px}.yes{background:var(--ok);color:#0b1220;font-weight:600}.no{background:#e5686b;color:#1a0b0b;font-weight:600}
+.card{display:flex;flex-direction:column;gap:4px}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 </style>
 </head>
@@ -38,7 +42,7 @@ body:has(#show[open]){overflow:hidden}#show{position:fixed;inset:0;z-index:9;bor
 <button class="side" id="prev" aria-label="Photo précédente">‹</button><button class="side" id="next" aria-label="Photo suivante">›</button>
 <div class="tools"><button id="play" aria-label="Diaporama">▶</button><a id="orig" target="_blank" rel="noopener">Original</a><button id="close" aria-label="Fermer">✕</button></div><p id="cap"></p></dialog>
 <script>
-const $=i=>document.getElementById(i),main=$('main');let P=[],G=[],S={},tab='';
+const $=i=>document.getElementById(i),main=$('main');let P=[],G=[],U=[],C=new Map,K=[],J=null,S={},tab='';
 const el=(t,p={},...k)=>{const e=document.createElement(t);for(const[a,v]of Object.entries(p))a in e?e[a]=v:e.setAttribute(a,v);e.append(...k.filter(x=>x!=null));return e};
 const note=t=>el('p',{className:'dim',textContent:t});
 const date=t=>new Date(t.replace(' ','T'));
@@ -48,7 +52,19 @@ const ago=s=>{if(!s)return'jamais';const m=Math.round((Date.now()/1000-s)/60);re
 const plural=(n,a,b=a+'s')=>`${n.toLocaleString('fr-FR')} ${n>1?b:a}`;
 const groupBy=(a,f)=>a.reduce((m,x)=>{const k=f(x);(m.get(k)||m.set(k,[]).get(k)).push(x);return m},new Map);
 async function call(url,body,raw){const r=await fetch(url,body===undefined?{}:{method:'POST',headers:{'X-Phototheque':'1',...(raw?{}:{'Content-Type':'application/json'})},body:raw?body:JSON.stringify(body)});if(!r.ok&&r.status!==409)throw Error((await r.text()).slice(0,200)||'Erreur '+r.status);if(r.status===409&&!raw&&!(r.headers.get('content-type')||'').includes('json'))throw Error(await r.text());return r.json()}
-async function loadLibrary(){const j=await(await fetch('api/library')).json();P=j.photos.map(([s,t,sure,album,place,g,best,v,path])=>({s,t,sure,album,place,g,best,v,path}));G=j.people.map(g=>({...g,photos:g.photos.map(i=>P[i])}));names=null}
+async function loadLibrary(){const j=await(await fetch('api/library')).json();P=j.photos.map(([s,t,sure,album,place,g,best,v,path],i)=>({i,s,t,sure,album,own:album,place,g,best,v,path}));J=j;build()}
+// The sorting of the PC, plus the answers it has not applied yet: what was just answered shows at once.
+function build(){const all=J.people.map(g=>({...g,photos:g.photos.map(i=>P[i])})),by=new Map(all.map(g=>[g.ref,g])),of=new Map(P.map(p=>[p.s,p]));for(const p of P)p.album=p.own;
+ C=new Map(J.check.map(c=>[by.get(c.ref),new Set(c.photos.map(i=>P[i]))]));const dark=new Set(J.dark.map(i=>P[i]));
+ const join=(...l)=>[...new Set(l.flat())].sort((a,b)=>a.i-b.i);
+ for(const e of S.edits||[]){if(e.state==='refused')continue;
+  if(e.kind==='name'){const l=[...new Set(e.refs.map(r=>by.get(r)).filter(Boolean))],to=l.find(g=>g.name)||l[0];if(!to)continue;to.photos=join(...l.map(g=>g.photos));to.name=e.name;for(const g of l)if(g!==to){all.splice(all.indexOf(g),1);for(const[r,x]of by)if(x===g)by.set(r,to);const c=C.get(g);C.delete(g);if(c)C.set(to,new Set([...C.get(to)||[],...c]))}}
+  if(e.kind==='answers'){const g=by.get(e.ref);if(!g)continue;const yes=[];for(const[s,v]of Object.entries(e.answers)){const p=of.get(s);if(!p)continue;if(v)yes.push(p);C.get(g)?.delete(p)}if(yes.length)g.photos=join(g.photos,yes)}
+  if(e.kind==='keep')for(const s of e.photos)dark.delete(of.get(s));
+  if(e.kind==='album')for(const p of P)if(p.album===e.album)p.album=e.name}
+ for(const[g,c]of C)if(!g||!c.size)C.delete(g);
+ G=all.filter(g=>g.name).sort((a,b)=>a.name.localeCompare(b.name,'fr'));U=all.filter(g=>!g.name).sort((a,b)=>b.photos.length-a.photos.length);K=[...dark];names=null}
+const take=r=>{S.edits=r.edits;build()},edit=async b=>take(await call('api/edits',b));
 let names=null;const who=p=>{if(!names){names=new Map;for(const g of G)for(const q of g.photos)names.set(q,[...(names.get(q)||[]),g.name])}return(names.get(p)||[]).join(', ')};
 // Bursts show their best photo only; the viewer still goes through all of them.
 const oneOf=ps=>{const seen=new Map;for(const p of ps)if(p.g){const q=seen.get(p.g);if(!q)seen.set(p.g,{best:p,n:1});else{q.n++;if(p.best)q.best=p}}return ps.filter(p=>!p.g||seen.get(p.g).best===p).map(p=>[p,p.g?seen.get(p.g).n:1])};
@@ -57,8 +73,8 @@ const seen=new IntersectionObserver(es=>{for(const e of es)if(e.isIntersecting)e
 function grid(ps,label){const items=oneOf(ps),box=el('div',{className:'grid'}),end=el('div');let at=0;
  end.more=()=>{for(const[p,n]of items.slice(at,at+=120))box.append(el('button',{className:'tile',ariaLabel:day(p),onclick:()=>view(ps,ps.indexOf(p))},el('img',{src:'thumb/'+p.s,loading:'lazy',alt:''}),n>1?el('span',{className:'tag',textContent:'+'+(n-1)}):p.v?el('span',{className:'tag',textContent:'▶'}):null,label?el('span',{textContent:label(p)}):null));if(at>=items.length)seen.unobserve(end);else{seen.unobserve(end);seen.observe(end)}};
  end.more();return el('div',{},box,end)}
-function detail(title,ps,back,label){main.replaceChildren(el('div',{className:'bar'},el('button',{className:'btn',textContent:'← Retour',onclick:back}),...actions(ps)),el('h2',{textContent:`${title} – ${plural(ps.length,'photo')}`}),grid(ps,label));scrollTo(0,0)}
-const covers=(entries,back)=>el('div',{className:'grid covers'},...entries.map(([k,ps])=>el('button',{className:'tile',onclick:()=>detail(k,ps,back)},el('img',{src:'thumb/'+ps[ps.length>>1].s,loading:'lazy',alt:''}),el('span',{textContent:`${k} · ${ps.length}`}))));
+function detail(title,ps,back,label,more){main.replaceChildren(el('div',{className:'bar'},el('button',{className:'btn',textContent:'← Retour',onclick:back}),...actions(ps)),el('h2',{textContent:`${title} – ${plural(ps.length,'photo')}`}),...(more?[more]:[]),grid(ps,label));scrollTo(0,0)}
+const covers=(entries,back,more)=>el('div',{className:'grid covers'},...entries.map(([k,ps])=>el('button',{className:'tile',onclick:()=>detail(k,ps,back,null,more?.(k))},el('img',{src:'thumb/'+ps[ps.length>>1].s,loading:'lazy',alt:''}),el('span',{textContent:`${k} · ${ps.length}`}))));
 const actions=ps=>[el('button',{className:'btn main',textContent:'▶ Diaporama',onclick:()=>{view(ps,0);play(true)}}),el('button',{className:'btn',textContent:'📺 Sur la TV',onclick:e=>tvMenu(ps,e.target)})];
 // ----- full screen viewer -----
 let set=[],at=0,timer=0;
@@ -85,14 +101,52 @@ async function send(file,album,line){const say=t=>line.lastChild.textContent=t;l
 async function drain(){if(running)return;running=true;while(queue.length){const j=queue.shift();if(!await send(...j)){j[2].append(el('button',{className:'btn',textContent:'Réessayer',onclick(){this.remove();queue.push(j);drain()}}))}}running=false;await refresh()}
 addEventListener('beforeunload',e=>{if(running)e.preventDefault()});
 const log=el('div');
+// ----- naming and sorting -----
+const faceOf=(g,cls='face')=>el('img',{src:`face/${g.id}?v=${g.ref}`,alt:'',loading:'lazy',className:cls});
+const same=(a,b)=>a.trim().toLocaleLowerCase('fr')===b.trim().toLocaleLowerCase('fr');
+function person(g,back){const input=el('input',{value:g.name||'',placeholder:'Nom de cette personne',ariaLabel:'Nom de cette personne',maxLength:60,autocomplete:'off',enterKeyHint:'done'}),go=el('button',{className:'btn main'}),msg=el('span',{className:'dim',role:'status'});let sure=false;
+ const other=()=>G.find(x=>x!==g&&same(x.name,input.value)),show=()=>{sure=false;const o=other();go.textContent=o?'C’est '+o.name:'Enregistrer';go.disabled=!input.value.trim()||input.value===g.name};input.oninput=show;show();
+ const form=el('form',{className:'bar',async onsubmit(e){e.preventDefault();const o=other();if(o&&g.name&&!sure){sure=true;go.textContent=`Confirmer : réunir ${g.name} et ${o.name}`;return}
+  go.disabled=true;try{await edit({kind:'name',refs:o?[o.ref,g.ref]:[g.ref],name:o?o.name:input.value});back()}catch(x){msg.textContent='Non enregistré : '+x.message;go.disabled=false}}},faceOf(g),input,go,msg);
+ const chips=el('div',{className:'chips'},...G.filter(x=>x!==g).sort((a,b)=>b.photos.length-a.photos.length).map(x=>el('button',{type:'button',className:'btn',textContent:x.name,onclick(){input.value=x.name;show()}})));
+ detail(g.name||'Qui est-ce ?',g.photos,back,null,el('div',{},form,g.name?null:chips))}
+const faces=(l,back)=>el('div',{className:'grid covers'},...l.map(g=>el('button',{className:'tile round',onclick:()=>person(g,back)},faceOf(g,''),el('span',{textContent:`${g.name||'Qui est-ce ?'} · ${g.photos.length}`}))));
+function albumName(old){const box=el('div',{className:'bar'}),open=el('button',{className:'btn',textContent:'✎ Renommer l’album',onclick(){const input=el('input',{value:old,ariaLabel:'Nom de l’album',maxLength:80}),msg=el('span',{className:'dim',role:'status',textContent:'Le dossier du NAS garde son nom.'});
+  box.replaceChildren(el('form',{className:'bar',async onsubmit(e){e.preventDefault();const name=input.value.trim();if(!name||name===old)return;if(P.some(p=>p.album&&p.album!==old&&same(p.album,name)))return msg.textContent='Un album porte déjà ce nom.';try{await edit({kind:'album',album:old,name});views.Albums()}catch(x){msg.textContent='Non enregistré : '+x.message}}},input,el('button',{className:'btn main',textContent:'Enregistrer'}),msg));input.focus()}});box.append(open);return box}
+// One photo at a time, with big buttons. Answers leave in the background, and stay here while the network is away.
+let unsent={},sending=false;
+function ask(g){const ps=[...C.get(g)||[]],back=views['À trier'];let i=0;const img=el('img',{alt:''}),pic=el('button',{className:'pic',ariaLabel:'Voir en grand',onclick:()=>view(ps,i)},img),info=el('p',{className:'dim'}),count=el('span',{className:'dim'}),msg=el('p',{className:'dim',role:'status'});
+ const prev=el('button',{className:'btn',textContent:'← Précédente',onclick(){i--;show()}});
+ const flush=async()=>{if(sending)return;sending=true;try{while(Object.keys(unsent).length){const batch=unsent;unsent={};try{await edit({kind:'answers',ref:g.ref,answers:batch});msg.textContent=''}catch(x){unsent={...batch,...unsent};msg.replaceChildren('Pas encore enregistré : '+x.message+' ',el('button',{className:'btn',textContent:'Réessayer',onclick:flush}));break}}}finally{sending=false}};
+ const leave=()=>{if(Object.keys(unsent).length&&!confirm('Des réponses ne sont pas enregistrées. Quitter quand même ?'))return;unsent={};back()};
+ const say=v=>{if(v!==null){unsent[ps[i].s]=v;flush()}i++;show()};
+ const show=()=>{if(i>=ps.length){main.replaceChildren(el('div',{className:'bar'},el('button',{className:'btn main',textContent:'Terminé',onclick:leave}),prev),note('C’est la dernière photo. Merci !'),msg);return}
+  const p=ps[i];img.onerror=()=>{img.onerror=null;img.src='thumb/'+p.s};img.src='view/'+p.s;const n=ps[i+1];if(n)new Image().src='view/'+n.s;info.textContent=[day(p),p.album,who(p)&&'avec '+who(p)].filter(Boolean).join(' · ');count.textContent=`${i+1} / ${ps.length}`;prev.disabled=!i;
+  if(!box.isConnected)main.replaceChildren(box)};
+ const box=el('div',{className:'ask'},el('div',{className:'bar'},el('button',{className:'btn',textContent:'✕ Arrêter',onclick:leave}),prev,count),el('div',{className:'who'},faceOf(g),el('h2',{textContent:`${g.name} est sur la photo ?`})),pic,info,msg,
+  el('div',{className:'big'},el('button',{className:'btn no',textContent:'Non',onclick:()=>say(false)}),el('button',{className:'btn',textContent:'Passer',onclick:()=>say(null)}),el('button',{className:'btn yes',textContent:'Oui',onclick:()=>say(true)})));
+ if(!ps.length)return back();show();scrollTo(0,0)}
+addEventListener('beforeunload',e=>{if(Object.keys(unsent).length)e.preventDefault()});
+const told=e=>({name:()=>(e.refs.length>1?'Réunir avec ':'Nommer ')+e.name,answers:()=>`${plural(Object.keys(e.answers).length,'réponse')} pour ${(J.people.find(g=>g.ref===e.ref)||{}).name||'une personne'}`,keep:()=>plural(e.photos.length,'photo gardée','photos gardées'),album:()=>`Album « ${e.album} » → « ${e.name} »`,undo:()=>'Annuler : '+e.label})[e.kind]();
+function pending(){const l=S.edits||[],box=el('div'),msg=el('p',{className:'dim',role:'status'}),act=async f=>{try{await f();views[tab]()}catch(x){msg.textContent=x.message}};
+ if(l.length)box.append(el('h2',{textContent:'Réponses en attente du PC'}),note(S.pc?'Le PC les applique dans la minute.':'Le PC est éteint : elles seront appliquées à son retour.'),...[...l].reverse().map(e=>el('div',{className:'row'},el('span',{textContent:told(e)}),el('span',{},e.state==='refused'?'refusé : '+e.message+' ':e.state==='taken'?'en cours':'',e.state==='taken'?null:el('button',{className:'btn',textContent:e.state==='refused'?'OK':'Annuler',onclick:()=>act(async()=>{const r=await call(`api/edits/${e.id}/cancel`,{});take(r);if(!r.cancelled)throw Error('Trop tard : le PC l’a déjà reçue.')})})))));
+ if(J.undo&&!l.some(e=>e.kind==='undo'))box.append(el('h2',{textContent:'Dernière modification appliquée'}),el('div',{className:'row'},el('span',{textContent:J.undo.label}),el('span',{},el('button',{className:'btn',textContent:'Annuler',onclick:()=>act(()=>edit({kind:'undo',...J.undo}))}))));
+ box.append(msg);return box}
 const views={
  'Souvenirs'(){const now=new Date,same=P.filter(p=>p.sure&&date(p.t).getDate()===now.getDate()&&date(p.t).getMonth()===now.getMonth()&&date(p.t).getFullYear()<now.getFullYear());
   if(!P.length)return main.replaceChildren(note('Aucune photo triée pour l’instant. Elles apparaîtront ici dès que le PC aura envoyé son tri.'));
   const month=P.filter(p=>p.sure&&date(p.t).getMonth()===now.getMonth()&&date(p.t).getFullYear()<now.getFullYear()),ps=same.length?same:month;
   main.replaceChildren(el('h2',{textContent:same.length?'Ce jour-là':'Ce mois-ci, les autres années'}),el('div',{className:'bar'},...(ps.length?actions(ps):[])),...(ps.length?[...groupBy(ps,p=>date(p.t).getFullYear())].reverse().flatMap(([y,l])=>[el('h2',{textContent:`${y} · il y a ${plural(now.getFullYear()-y,'an')}`}),grid(l)]):[note('Pas de souvenir à cette date.')]))},
- 'Personnes'(){main.replaceChildren(el('div',{className:'grid covers'},...[...G].sort((a,b)=>b.photos.length-a.photos.length).map(g=>el('button',{className:'tile round',onclick:()=>detail(g.name,g.photos,views.Personnes)},el('img',{src:'face/'+g.id,alt:'',loading:'lazy'}),el('span',{textContent:`${g.name} · ${g.photos.length}`})))));if(G.length>1)main.prepend(together())},
+ 'Personnes'(){main.replaceChildren(...(G.length>1?[together()]:[]),faces([...G].sort((a,b)=>b.photos.length-a.photos.length),views.Personnes),...(U.length?[el('h2',{textContent:`À nommer · ${plural(U.length,'groupe')}`}),note('Ouvre un groupe pour dire qui c’est. Tu peux laisser les inconnus.'),faces(U,views.Personnes)]:[]))},
+ 'À trier'(){const back=views['À trier'],msg=el('p',{className:'dim',role:'status'}),keep=ps=>async()=>{try{await edit({kind:'keep',photos:ps.map(p=>p.s)});back()}catch(x){msg.textContent='Non enregistré : '+x.message}},left=[...K];
+  main.replaceChildren(el('div',{id:'todo'}),msg);
+  if(C.size)main.append(el('h2',{textContent:'Qui est sur la photo ?'}),note('Le nom du dossier annonce une personne qui n’a pas été reconnue.'),el('div',{className:'grid covers'},...[...C].map(([g,c])=>el('button',{className:'tile round',onclick:()=>ask(g)},faceOf(g,''),el('span',{textContent:`${g.name} · ${c.size} à vérifier`})))));
+  if(U.length)main.append(el('h2',{textContent:'Personnes à nommer'}),faces(U.slice(0,6),back),...(U.length>6?[el('button',{className:'btn',textContent:`Voir les ${U.length}`,onclick:()=>$('tabs').children[Object.keys(views).indexOf('Personnes')].click()})]:[]));
+  if(left.length)main.append(el('h2',{textContent:`Photos presque noires · ${left.length}`}),note('Rien n’est supprimé. « Je garde » les retire de cette liste.'),el('div',{className:'bar'},el('button',{className:'btn',textContent:'Je les garde toutes',onclick:keep(left)})),el('div',{className:'grid covers'},...left.map(p=>el('div',{className:'card'},el('button',{className:'tile',ariaLabel:day(p),onclick:()=>view(left,left.indexOf(p))},el('img',{src:'thumb/'+p.s,loading:'lazy',alt:''})),el('button',{className:'btn',textContent:'Je garde',onclick:keep([p])})))));
+  if(!C.size&&!U.length&&!left.length)main.append(note(P.length?'Rien à trier pour l’instant.':'Rien ici pour l’instant : cet onglet se remplit avec le tri du PC.'));
+  main.append(pending())},
  'Dates'(){const y=groupBy(P.filter(p=>p.sure),p=>date(p.t).getFullYear());main.replaceChildren(...[...y].reverse().flatMap(([n,ps])=>[el('h2',{textContent:`${n} · ${plural(ps.length,'photo')}`}),covers([...groupBy(ps,p=>date(p.t).toLocaleDateString('fr-FR',{month:'long',year:'numeric'}))].reverse(),views.Dates)]));const u=P.filter(p=>!p.sure);if(u.length)main.append(el('h2',{textContent:'Sans date sûre'}),covers([['À situer',u]],views.Dates))},
- 'Albums'(){main.replaceChildren(covers([...groupBy(P.filter(p=>p.album),p=>p.album)].sort((a,b)=>a[0].localeCompare(b[0],'fr',{numeric:true})),views.Albums))},
+ 'Albums'(){main.replaceChildren(covers([...groupBy(P.filter(p=>p.album),p=>p.album)].sort((a,b)=>a[0].localeCompare(b[0],'fr',{numeric:true})),views.Albums,albumName))},
  'Lieux'(){main.replaceChildren(covers([...groupBy(P.filter(p=>p.place),p=>p.place)].sort((a,b)=>b[1].length-a[1].length),views.Lieux))},
  'Ajouter'(){const pick=el('input',{type:'file',multiple:true,accept:'image/*,video/*,.heic'}),album=el('input',{placeholder:'Album (facultatif)',ariaLabel:'Album',maxLength:80}),zone=el('label',{className:'drop'},pick,el('b',{textContent:'Glisse tes photos et vidéos ici'}),el('br'),'ou touche pour les choisir'),box=el('div',{id:'state'});
   const add=fs=>{for(const f of fs){const line=el('div',{className:'row'},el('span',{textContent:f.name}),el('span',{textContent:'en attente'}));log.prepend(line);queue.push([f,album.value,line])}drain()};
@@ -110,9 +164,10 @@ function status(){const box=$('state');if(!box)return;const c=(cls,title,text)=>
   c('on','Gardées sur le Pi',`${plural(S.local,'photo')} (${size(S.local_bytes)}) · ${size(S.free)} libres`)),
   ...(S.waiting.length?[el('h2',{textContent:'En attente'}),...S.waiting.map(w=>el('div',{className:'row'},el('span',{textContent:w.path}),el('span',{textContent:[w.on_nas?'NAS ✓':'attend le NAS',w.sorted?'triée ✓':'attend le tri'].join(' · ')})))]:[]),
   el('details',{},el('summary',{className:'dim',textContent:'Clé d’accès au NAS'}),el('button',{className:'btn',textContent:'Afficher la clé publique',async onclick(){try{const t=el('textarea',{readOnly:true,ariaLabel:'Clé publique'});t.value=(await call('api/nas-key',{})).key;this.replaceWith(t)}catch(e){this.after(' '+e.message)}}})))}
-let sortedAt;async function refresh(){try{S=await(await fetch('api/state')).json()}catch{return}if(S.sorted_at!==sortedAt){const first=sortedAt===undefined;sortedAt=S.sorted_at;if(!first)await loadLibrary()}if(tab==='Ajouter'&&!document.querySelector('#state textarea'))status()}
+let sortedAt;async function refresh(){try{const was=JSON.stringify(S.edits||[]);if(sending)return;const next=await(await fetch('api/state')).json();if(sending)return;S=next;
+ if(S.sorted_at!==sortedAt){const first=sortedAt===undefined;sortedAt=S.sorted_at;if(!first)await loadLibrary()}if(JSON.stringify(S.edits)!==was){build();if($('todo'))views['À trier']()}}catch{return}if(tab==='Ajouter'&&!document.querySelector('#state textarea'))status()}
 (async()=>{try{await loadLibrary()}catch(e){main.textContent='Photothèque indisponible : '+e.message;return}
-for(const n in views)$('tabs').append(el('button',{textContent:n,role:'tab',onclick(){tab=n;for(const b of $('tabs').children)b.ariaSelected=b===this;views[n]();if(!main.textContent)main.append(note('Rien ici pour l’instant : cet onglet se remplit avec le tri du PC.'));scrollTo(0,0)}}));await refresh();$('tabs').children[P.length?0:5].click();setInterval(()=>{if(!document.hidden)refresh()},15000)})();
+for(const n in views)$('tabs').append(el('button',{textContent:n,role:'tab',onclick(){tab=n;for(const b of $('tabs').children)b.ariaSelected=b===this;this.scrollIntoView({inline:'nearest',block:'nearest'});views[n]();if(!main.textContent)main.append(note('Rien ici pour l’instant : cet onglet se remplit avec le tri du PC.'));scrollTo(0,0)}}));await refresh();$('tabs').children[P.length?0:Object.keys(views).indexOf('Ajouter')].click();setInterval(()=>{if(!document.hidden)refresh()},15000)})();
 </script>
 </body>
 </html>

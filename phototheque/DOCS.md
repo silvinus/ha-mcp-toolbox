@@ -11,6 +11,10 @@ Dépose des photos depuis Home Assistant, les range sur le NAS, les fait trier p
 
 Les fichiers sont dans `/share/phototheque` : images d'affichage, résultat du tri, photos en attente. Ce dossier n'est pas à mettre dans les sauvegardes, il se reconstruit depuis le NAS et le PC.
 
+## Nommer et trier depuis le téléphone
+
+Les onglets *Personnes*, *À trier* et *Albums* permettent de nommer les visages, de répondre aux questions du tri et de renommer un album. Le résultat s'affiche tout de suite. Le Pi garde les réponses jusqu'à ce que le PC les ait appliquées, une seule fois chacune, même si la liaison coupe. Une demande impossible revient avec son explication. Rien n'est renommé ni effacé sur le NAS.
+
 ## Réglages
 
 | Option | Rôle |

@@ -173,6 +173,82 @@ async def main():
         await nas_round(relist=True)
         check("disparition massive ignorée et signalée", app.nas_error and "disparu" in app.nas_error and not any(p.startswith("x/") for p in app.store.missing()), app.nas_error)
 
+        print("--- Nommage et tri depuis le téléphone")
+        from contextlib import closing
+        shown = [p for p in ident() if p.startswith(("Corse/", "Vacances/", "Nouvelles photos/"))][:4]
+        with closing(sqlite3.connect(work / "photos.db")) as pc, pc:
+            pc.execute("DELETE FROM faces")
+            pc.execute("DELETE FROM people")
+            pc.executemany("INSERT INTO people(id, name, confirmed) VALUES(?,?,?)", [(1, "Zoé", 1), (2, None, 0), (3, None, 0)])
+            for number, (path, who) in enumerate(zip(shown, (1, 2, 3, 3)), 1):
+                pc.execute("INSERT INTO faces(id, photo_id, x1, y1, x2, y2, score, size, person_id, confirmed) SELECT ?, id, .2, .2, .6, .6, .9, 90, ?, ? FROM photos WHERE path=?",
+                           (number, who, int(who == 1), path))
+            pc.execute("UPDATE photos SET reason='empty' WHERE path=?", (shown[0],))
+            sha1 = dict(pc.execute("SELECT path, sha1 FROM photos"))
+
+        async def library():
+            async with http.get(PAGE + "/api/library") as r:
+                return await r.json()
+
+        def pc_people():
+            with closing(sqlite3.connect(work / "photos.db")) as pc:
+                return dict(pc.execute("SELECT f.id, p.name FROM faces f LEFT JOIN people p ON p.id=f.person_id"))
+
+        await sort()
+        lib = await library()
+        check("groupes sans nom proposés", [g["name"] for g in sorted(lib["people"], key=lambda g: g["ref"])] == ["Zoé", None, None], lib["people"])
+        three = next(g["ref"] for g in lib["people"] if len(g["photos"]) == 2)
+        check("photo sombre proposée", [lib["photos"][i][0] for i in lib["dark"]] == [sha1[shown[0]]], lib["dark"])
+        for body in ({"kind": "name", "refs": ["1; DROP"], "name": "x"}, {"kind": "name", "refs": ["f1"], "name": "  "}, {"kind": "rm"},
+                     {"kind": "answers", "ref": "f1", "answers": {"zz": True}}, {"kind": "answers", "ref": "f1", "answers": {"a" * 40: 1}}):
+            check(f"demande invalide refusée ({body['kind']})", (await post("/api/edits", body))[0] == 400)
+        check("réponse d'un autre site refusée", (await post("/api/edits", {"kind": "keep", "photos": ["a" * 40]}, headers={}))[0] == 403)
+        await post("/api/edits", {"kind": "name", "refs": ["f1", "f2"], "name": "Zoé"})
+        await post("/api/edits", {"kind": "name", "refs": [three], "name": " Tom  "})
+        await post("/api/edits", {"kind": "answers", "ref": three, "answers": {sha1[shown[0]]: True}})
+        status, answer = await post("/api/edits", {"kind": "answers", "ref": three, "answers": {sha1[shown[1]]: False}})
+        check("réponses à la suite réunies", len(answer["edits"]) == 3 and len(answer["edits"][2]["answers"]) == 2, answer)
+        await post("/api/edits", {"kind": "keep", "photos": [sha1[shown[0]]]})
+        album = next(p[3] for p in lib["photos"] if p[3])
+        await post("/api/edits", {"kind": "album", "album": album, "name": "Bel été"})
+        await post("/api/edits", {"kind": "album", "album": "inconnu", "name": "Autre"})
+        status, answer = await post("/api/edits", {"kind": "name", "refs": ["f999"], "name": "Personne"})
+        status, answer = await post(f"/api/edits/{answer['edits'][-1]['id']}/cancel", {})
+        check("réponse annulée avant l'envoi", answer["cancelled"] and len(answer["edits"]) == 6, answer)
+        # The numbers of the unnamed groups change at each sorting: the answers must still reach the right faces.
+        with closing(sqlite3.connect(work / "photos.db")) as pc, pc:
+            pc.execute("UPDATE people SET id=5 WHERE id=3")
+            pc.execute("UPDATE people SET id=3 WHERE id=2")
+            pc.execute("UPDATE faces SET person_id=CASE person_id WHEN 3 THEN 5 WHEN 2 THEN 3 ELSE person_id END")
+        lost = app.edits.take()  # the PC stops before reporting: the answers must come back
+        check("réponse déjà partie : plus annulable", not (await post(f"/api/edits/{lost[0]['id']}/cancel", {}))[1]["cancelled"])
+        await sort()
+        check("noms appliqués aux bons visages", pc_people() == {1: "Zoé", 2: "Zoé", 3: "Tom", 4: "Tom"}, pc_people())
+        lib = await library()
+        tom = next(g for g in lib["people"] if g["name"] == "Tom")
+        check("réponse « oui » visible dans l'app", sha1[shown[0]] in [lib["photos"][i][0] for i in tom["photos"]] and len(tom["photos"]) == 3, tom)
+        check("photo gardée retirée du tri", lib["dark"] == [], lib["dark"])
+        check("album renommé, dossier intact", "Bel été" in {p[3] for p in lib["photos"]} and set(ident()) >= set(shown))
+        left = app.edits.list()
+        check("seule la demande impossible est signalée", [(e["kind"], e["state"]) for e in left] == [("album", "refused")] and "inconnu" in left[0]["message"], left)
+        check("message refermé", (await post(f"/api/edits/{left[0]['id']}/cancel", {}))[1]["edits"] == [])
+        with app.store.db:  # the report was lost: same answers, already applied
+            app.store.db.execute("INSERT INTO edits(id, kind, body, state, at) VALUES(?,?,?,'taken',0)", (lost[0]["id"], "name", json.dumps({"refs": ["f3"], "name": "Faux"})))
+        await sort()
+        check("jamais appliqué deux fois", pc_people()[3] == "Tom" and not app.edits.list(), pc_people())
+        check("dernière modification annulable", lib["undo"]["label"] == "album Bel été", lib["undo"])
+        await post("/api/edits", {"kind": "undo", **lib["undo"]})
+        await sort()
+        lib = await library()
+        check("album d'origine revenu", album in {p[3] for p in lib["photos"]} and "Bel été" not in {p[3] for p in lib["photos"]})
+        await post("/api/edits", {"kind": "undo", "edit": 999, "label": "autre"})
+        await sort()
+        check("annulation périmée refusée", [e["state"] for e in app.edits.list()] == ["refused"], app.edits.list())
+        (work / "share" / "snapshot.db").unlink()
+        app.library = None
+        await sort()
+        check("tri renvoyé si le Pi l'a perdu", len((await library())["photos"]) == len(lib["photos"]))
+
         print("--- Sécurité")
         async with http.get(LAN + "/agent/todo") as r:
             check("agent sans jeton refusé", r.status == 401)
