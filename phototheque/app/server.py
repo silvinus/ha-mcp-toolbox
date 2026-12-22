@@ -113,9 +113,9 @@ class App:
             self.store.sent(path)
             log.info("Envoyée sur le NAS : %s", path)
         if not was or time.time() - self.status_read > LIST_EVERY_S:
-            self.status_read = time.time()
             try:
                 self.nas_status = await self.nas.status()
+                self.status_read = time.time()
             except (NasError, asyncio.TimeoutError) as error:
                 log.warning("État du NAS non lu : %s", error)
         if not self.listed_ok or time.time() - self.listed > LIST_EVERY_S:

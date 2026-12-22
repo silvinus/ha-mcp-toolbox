@@ -75,7 +75,9 @@ class Publisher:
         found = await self.credentials()
         if not found or mqtt is None:
             return False
-        client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=PREFIX)
+        # Alpine still ships version 1 of the library, which has no such argument.
+        version = (mqtt.CallbackAPIVersion.VERSION2,) if hasattr(mqtt, "CallbackAPIVersion") else ()
+        client = mqtt.Client(*version, client_id=PREFIX)
         if found.get("username"):
             client.username_pw_set(found["username"], found.get("password"))
         client.will_set(f"{PREFIX}/status", "offline", retain=True)
