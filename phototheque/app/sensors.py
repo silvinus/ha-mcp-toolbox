@@ -2,6 +2,7 @@
 import asyncio
 import json
 import logging
+import time
 from datetime import datetime, timezone
 
 try:
@@ -40,6 +41,8 @@ def entities(state, nas):
         (LIBRARY, "sensor", "a_envoyer", "En attente du NAS", state["to_send"], {"unit": "photos", "icon": "mdi:nas"}),
         (LIBRARY, "sensor", "a_trier", "En attente de tri", state["to_sort"], {"unit": "photos", "icon": "mdi:image-search"}),
         (LIBRARY, "sensor", "sur_le_pi", "Gardées sur le Pi", state["local"], {"unit": "photos", "icon": "mdi:raspberry-pi"}),
+        (LIBRARY, "sensor", "attente", "Attente la plus longue", round(max(time.time() - state["oldest"], 0) / 86400, 1) if state.get("oldest") else 0,
+         {"unit": "d", "device_class": "duration", "icon": "mdi:timer-sand"}),
         (LIBRARY, "sensor", "total", "Photos et vidéos", state["total"], {"unit": "photos", "icon": "mdi:image-multiple"}),
         (LIBRARY, "binary_sensor", "agent", "Agent de tri", "ON" if state["pc"] else "OFF", {"device_class": "connectivity"}),
         (LIBRARY, "sensor", "agent_tache", "Tâche de l'agent", (state["pc_job"] or "Au repos") if state["pc"] else "PC éteint", {"icon": "mdi:cog-sync"}),

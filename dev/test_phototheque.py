@@ -182,6 +182,35 @@ async def main():
             check("image TV sans la bonne clé refusée", r.status == 404)
         async with http.get(f"{LAN}/tv/{app.tv_key}/{sha(photos[0])}.jpg") as r:
             check("image TV servie avec la clé", r.status == 200 and r.content_type == "image/jpeg")
+        print("--- Vidéos sur la TV")
+        clip = sha(video)
+        real_original, real_ha, real_sleep, played = app.original, app.ha, asyncio.sleep, []
+
+        async def tv_original(sha1):
+            if sha1 == "f" * 40:
+                raise web.HTTPBadGateway(text="perdue")
+            return video, video.name
+
+        async def tv_ha(method, path, body=None):
+            if method == "POST":
+                played.append((body["media_content_type"], body["media_content_id"].rsplit("/", 1)[1]))
+                return {}
+            tv_ha.polls += 1
+            return {"state": "playing" if tv_ha.polls % 3 else "idle", "attributes": {"app_id": server.CAST_APP}}
+
+        tv_ha.polls = 0
+        app.original, app.ha = tv_original, tv_ha
+        asyncio.sleep = lambda s: real_sleep(0)
+        one = sha(photos[0])
+        await asyncio.wait_for(app.run_tv("media_player.x", ["f" * 40, clip, one, clip], 5, LAN, {clip: True, "f" * 40: True}), 10)
+        asyncio.sleep = real_sleep
+        check("diaporama : vidéo, photo, vidéo, et vidéo illisible sautée", played == [
+            ("video/mp4", clip + ".mp4"), ("image/jpeg", one + ".jpg"), ("video/mp4", clip + ".mp4")], played)
+        async with http.get(f"{LAN}/tv/{app.tv_key}/{clip}.mp4", headers={"Range": "bytes=0-9"}) as r:
+            check("vidéo servie par morceaux à la TV", r.status == 206 and r.content_type == "video/mp4" and len(await r.read()) == 10, r.status)
+        async with http.get(f"{LAN}/tv/mauvaise/{clip}.mp4") as r:
+            check("vidéo TV sans la bonne clé refusée", r.status == 404)
+        app.original, app.ha = real_original, real_ha
         check("demande d'un autre site refusée", (await post("/api/tv/stop", {}, headers={}))[0] == 403)
         server.ALLOWED_IP = "172.30.32.2"
         async with http.get(PAGE + "/api/state") as r:

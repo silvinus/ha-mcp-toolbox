@@ -131,7 +131,8 @@ class Store:
     def counts(self):
         row = self.db.execute(
             "SELECT COUNT(*) total, IFNULL(SUM(local),0) local, IFNULL(SUM(local=1 AND on_nas=0),0) to_send,"
-            " IFNULL(SUM(sorted=0),0) to_sort, IFNULL(SUM(CASE WHEN local=1 THEN bytes END),0) local_bytes"
+            " IFNULL(SUM(sorted=0),0) to_sort, IFNULL(SUM(CASE WHEN local=1 THEN bytes END),0) local_bytes,"
+            " MIN(CASE WHEN local=1 THEN added END) oldest"
             " FROM files WHERE missing=0").fetchone()
         return dict(row)
 

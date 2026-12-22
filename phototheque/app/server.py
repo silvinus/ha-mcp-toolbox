@@ -42,6 +42,8 @@ LIST_EVERY_S = 3600  # reading the folders wakes the disk of the NAS
 SHA1 = re.compile(r"[0-9a-f]{40}")
 KINDS = ("thumb", "view")
 CAST_APP = "CC1AD845"  # the plain media receiver that shows our pictures
+TV_VIDEOS = {".mp4", ".m4v"}  # what this receiver can play
+TV_VIDEO_MAX_S = 180
 
 
 class App:
@@ -377,7 +379,9 @@ class App:
 
     async def tv_start(self, request):
         body = await request.json()
-        photos = [s for s in body["photos"] if SHA1.fullmatch(str(s)) and (ROOT / "view" / s[:2] / f"{s}.jpg").exists()]
+        clips = self.clips()
+        photos = [s for s in body["photos"] if SHA1.fullmatch(str(s)) and (
+            clips[s] and self.nas_online if s in clips else (ROOT / "view" / s[:2] / f"{s}.jpg").exists())]
         player = str(body["player"])
         if not photos or not re.fullmatch(r"media_player\.[a-z0-9_]+", player):
             raise web.HTTPBadRequest(text="Aucune photo à montrer sur cet écran.")
@@ -388,22 +392,57 @@ class App:
             random.shuffle(photos)
         await self.stop_tv()
         self.tv = {"player": player, "position": 0, "total": len(photos)}
-        self.tv_task = asyncio.create_task(self.run_tv(player, photos, min(max(int(body.get("seconds", 10)), 5), 120), base))
+        self.tv_task = asyncio.create_task(self.run_tv(player, photos, min(max(int(body.get("seconds", 10)), 5), 120), base, clips))
         return web.json_response(self.tv)
 
-    async def run_tv(self, player, photos, seconds, base):
+    @staticmethod
+    def clips():
+        """The videos of the library, and whether the TV can play them."""
+        file = ROOT / "snapshot.db"
+        if not file.exists():
+            return {}
+        with closing(sqlite3.connect(f"file:{file.as_posix()}?mode=ro", uri=True)) as db:
+            kinds = ((sha1, PurePosixPath(path).suffix.lower()) for sha1, path in db.execute("SELECT sha1, path FROM photos"))
+            return {sha1: kind in TV_VIDEOS for sha1, kind in kinds if kind in VIDEOS}
+
+    async def clip_end(self, player):
+        """Waits for the end of the video; a long one is cut, one that does not start is skipped."""
+        start, playing = time.time(), False
+        while time.time() - start < TV_VIDEO_MAX_S:
+            await asyncio.sleep(3)
+            state = await self.ha("GET", f"/states/{player}")
+            if state.get("attributes", {}).get("app_id") != CAST_APP and (playing or time.time() - start > 20):
+                return  # the main loop sees that somebody took the screen
+            if state.get("state") in ("playing", "buffering", "paused"):
+                playing = True
+            elif playing or time.time() - start > 20:
+                return
+
+    async def run_tv(self, player, photos, seconds, base, clips=()):
+        shown = False
         try:
             for number, sha1 in enumerate(photos):
-                if number:
+                clip = sha1 in clips
+                if clip:  # brought to the Pi while the previous picture is still on the screen
+                    try:
+                        await self.original(sha1)
+                    except (web.HTTPException, OSError) as error:
+                        log.info("Vidéo sautée : %s", getattr(error, "text", None) or error)
+                        continue
+                if shown:
                     attributes = (await self.ha("GET", f"/states/{player}")).get("attributes", {})
                     if attributes.get("app_id") != CAST_APP:
                         log.info("Diaporama arrêté : %s montre autre chose", player)
                         return
                 await self.ha("POST", "/services/media_player/play_media", {
-                    "entity_id": player, "media_content_type": "image/jpeg",
-                    "media_content_id": f"{base}/tv/{self.tv_key}/{sha1}.jpg"})
+                    "entity_id": player, "media_content_type": "video/mp4" if clip else "image/jpeg",
+                    "media_content_id": f"{base}/tv/{self.tv_key}/{sha1}.{'mp4' if clip else 'jpg'}"})
                 self.tv = {"player": player, "position": number + 1, "total": len(photos)}
-                await asyncio.sleep(seconds if number else seconds + 5)  # the first one also starts the receiver
+                if clip:
+                    await self.clip_end(player)
+                else:
+                    await asyncio.sleep(seconds if shown else seconds + 5)  # the first one also starts the receiver
+                shown = True
         except asyncio.CancelledError:
             raise
         except Exception as error:
@@ -431,6 +470,14 @@ class App:
             raise web.HTTPNotFound()
         request.match_info["kind"] = "view"
         return await self.image(request)
+
+    async def tv_video(self, request):
+        if not hmac.compare_digest(request.match_info["key"].encode(), self.tv_key.encode()):
+            raise web.HTTPNotFound()
+        file, path = await self.original(request.match_info["sha1"])
+        if PurePosixPath(path).suffix.lower() not in TV_VIDEOS:
+            raise web.HTTPNotFound()
+        return web.FileResponse(file, headers={"Content-Type": "video/mp4"})
 
     # ----- agent on the PC -----
 
@@ -545,7 +592,8 @@ class App:
         app = web.Application(middlewares=[self.token_only], client_max_size=20 << 20)
         sha1 = r"{sha1:[0-9a-f]{40}}"
         app.add_routes([
-            web.get("/tv/{key}/" + sha1 + ".jpg", self.tv_image), web.get("/agent/todo", self.agent_todo),
+            web.get("/tv/{key}/" + sha1 + ".jpg", self.tv_image), web.get("/tv/{key}/" + sha1 + ".mp4", self.tv_video),
+            web.get("/agent/todo", self.agent_todo),
             web.post("/agent/hello", self.agent_hello), web.get("/agent/file", self.agent_file),
             web.post("/agent/sorted", self.agent_sorted), web.get("/agent/media/{kind:thumb|view}", self.agent_media_list),
             web.put("/agent/media/{kind:thumb|view}/" + sha1, self.agent_media_put), web.put("/agent/snapshot", self.agent_snapshot)])
