@@ -1,0 +1,19 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Photothèque",
+        "description": "Adds the sorted photos to the Media panel. The Photothèque app must be installed."
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Photothèque",
+        "data": { "everyone": "Visible to every account of the house" },
+        "data_description": { "everyone": "Otherwise only administrators see the photos." }
+      }
+    }
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Photothèque",
+        "description": "Ajoute les photos triées à l'onglet Média. L'app Photothèque doit être installée."
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Photothèque",
+        "data": { "everyone": "Visible par tous les comptes de la maison" },
+        "data_description": { "everyone": "Sinon, seuls les administrateurs voient les photos." }
+      }
+    }
+  }
+}

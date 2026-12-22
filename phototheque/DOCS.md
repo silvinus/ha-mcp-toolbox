@@ -15,6 +15,12 @@ Les fichiers sont dans `/share/phototheque` : images d'affichage, résultat du t
 
 Les onglets *Personnes*, *À trier* et *Albums* permettent de nommer les visages, de répondre aux questions du tri et de renommer un album. Le résultat s'affiche tout de suite. Le Pi garde les réponses jusqu'à ce que le PC les ait appliquées, une seule fois chacune, même si la liaison coupe. Une demande impossible revient avec son explication. Rien n'est renommé ni effacé sur le NAS.
 
+## Dans l'onglet Média
+
+Le module `custom_components/phototheque` ajoute « Photothèque » à l'onglet Média de Home Assistant : Souvenirs, Personnes, Albums, Dates et Lieux, à envoyer sur une TV ou un écran, même NAS éteint. Il lit les images gardées par l'app et n'écrit rien. Les vidéos restent dans l'app.
+
+Installation : copier le dossier dans `/config/custom_components`, redémarrer Home Assistant, puis ajouter l'intégration « Photothèque ». Seuls les administrateurs voient les photos, sauf si l'option « Visible par tous les comptes » est cochée.
+
 ## Réglages
 
 | Option | Rôle |

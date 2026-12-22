@@ -1,0 +1,12 @@
+{
+  "domain": "phototheque",
+  "name": "Photothèque",
+  "codeowners": ["@silvinus"],
+  "config_flow": true,
+  "dependencies": ["http", "media_source"],
+  "documentation": "https://github.com/silvinus/ha-mcp-toolbox/tree/main/phototheque",
+  "integration_type": "service",
+  "iot_class": "local_polling",
+  "single_config_entry": true,
+  "version": "1.0.0"
+}
