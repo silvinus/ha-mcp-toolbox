@@ -1,0 +1,41 @@
+# Photothèque
+
+Dépose des photos depuis Home Assistant, les range sur le NAS, les fait trier par un PC, et les affiche sur téléphone, PC et TV.
+
+## Qui fait quoi
+
+- **Le NAS est la référence.** Ses dossiers sont relus à son allumage, puis toutes les heures.
+- **Le Pi reçoit et garde.** Une photo déposée reste sur le Pi tant que le NAS n'en a pas une copie relue et identique **et** que le PC ne l'a pas triée. L'ordre d'allumage n'a pas d'importance.
+- **Le PC trie** (visages, lieux, doublons), sans service en ligne. Son agent interroge le Pi chaque minute : aucun port n'est ouvert sur le PC. Il garde aussi une copie de chaque photo.
+- L'app n'efface et ne remplace jamais rien sur le NAS. Si beaucoup de photos en disparaissent d'un coup, elle le signale et ignore la liste.
+
+Les fichiers sont dans `/share/phototheque` : images d'affichage, résultat du tri, photos en attente. Ce dossier n'est pas à mettre dans les sauvegardes, il se reconstruit depuis le NAS et le PC.
+
+## Réglages
+
+| Option | Rôle |
+|---|---|
+| `nas_host`, `nas_user` | Adresse du NAS et compte SSH |
+| `pc_token` | Jeton partagé avec l'agent du PC, 32 caractères au moins |
+| `lan_url` | Adresse de l'app sur le réseau local, pour la TV : `http://<ip du Pi>:8098` |
+| `drop_folder` | Dossier du NAS qui reçoit les photos déposées |
+
+## Accès au NAS
+
+1. Copier `nas/photos-gate` sur le NAS et le rendre exécutable.
+2. Dans l'app, onglet *Ajouter*, afficher la clé publique.
+3. L'ajouter à `~/.ssh/authorized_keys` du NAS, limitée à ce programme :
+
+```
+command="/chemin/photos-gate /chemin/Photos",no-pty,no-port-forwarding,no-X11-forwarding,no-agent-forwarding ssh-rsa AAAA…
+```
+
+Avec cette clé, on peut seulement lister, lire, ajouter une photo et lire l'état du NAS.
+
+## Entités
+
+Deux appareils créés par MQTT : **Photothèque** (synchronisation, photos en attente, agent de tri) et **NAS** (disponibilité, espace, santé et température du disque, charge, mémoire, ventilateur).
+
+## Test
+
+`python dev/test_phototheque.py <dossier vide> <photos d'exemple> <agent.py> <python de l'agent>`

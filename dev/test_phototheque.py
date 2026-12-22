@@ -1,0 +1,216 @@
+"""End-to-end test of the photo app, the NAS gate and the sorting agent, on throwaway folders.
+
+    python dev/test_phototheque.py <work dir> <folder with sample photos> <agent.py> <python of the agent>
+"""
+import asyncio
+import hashlib
+import json
+import os
+import shutil
+import sys
+from pathlib import Path
+
+work, samples, agent, agent_python = map(Path, sys.argv[1:5])
+for name in ("share", "data", "nas", "pc"):
+    (work / name).mkdir(parents=True)
+os.environ.update(ROOT_DIR=str(work / "share"), DATA_DIR=str(work / "data"), ALLOWED_IP="127.0.0.1")
+sys.path.insert(0, str(Path(__file__).parent.parent / "phototheque" / "app"))
+import aiohttp
+from aiohttp import web
+
+import nas as nas_module
+import server
+
+GIT = Path("C:/Program Files/Git/usr/bin")
+os.environ["PATH"] = f"{GIT};{os.environ['PATH']}"
+GATE = Path(__file__).parent.parent / "phototheque" / "nas" / "photos-gate"
+NAS = work / "nas" / "Photos"
+OFF = work / "nas" / "off"
+TOKEN = "t" * 40
+PAGE, LAN = "http://127.0.0.1:18099", "http://127.0.0.1:18098"
+HEAD = {"X-Phototheque": "1"}
+failures = 0
+
+
+def check(label, ok, detail=""):
+    global failures
+    failures += not ok
+    print("OK   " if ok else "ECHEC", label, "" if ok else detail, flush=True)
+
+
+def unix(path):
+    text = path.resolve().as_posix()
+    return f"/{text[0].lower()}{text[2:]}"
+
+
+async def main():
+    files = sorted(p for p in samples.rglob("*") if p.is_file())
+    photos, video = [p for p in files if p.suffix.lower() == ".jpg"], next(p for p in files if p.suffix.lower() == ".mp4")
+    OFF.mkdir(parents=True)
+    power = lambda on: (OFF if on else NAS).rename(NAS if on else OFF)
+    gate = [str(GIT / "perl.exe"), str(GATE), unix(NAS), str(NAS)]
+    app = server.App({"pc_token": TOKEN, "drop_folder": "Nouvelles photos", "lan_url": LAN}, nas_module.Nas("", "", work / "data", gate))
+    settings = work / "agent.json"
+    settings.write_text(json.dumps({"url": LAN, "token": TOKEN, "root": str(work / "pc")}))
+    env = {**os.environ, "PHOTOS_DB": str(work / "photos.db"), "PHOTOS_THUMBS": str(work / "thumbs"), "AGENT_SETTINGS": str(settings)}
+
+    async def sort():
+        p = await asyncio.create_subprocess_exec(str(agent_python), "-X", "utf8", str(agent), "--once", env=env,
+                                                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+        out = (await p.communicate())[0].decode(errors="replace")
+        check("agent terminé sans erreur", p.returncode == 0, out[-1500:])
+
+    async def nas_round(relist=False):
+        if relist:
+            app.listed = 0
+        await app.nas_round()
+
+    async with aiohttp.ClientSession() as http:
+        app.session = http
+        for part, port in ((app.pages(), 18099), (app.lan(), 18098)):
+            runner = web.AppRunner(part, access_log=None)
+            await runner.setup()
+            await web.TCPSite(runner, "127.0.0.1", port).start()
+
+        async def post(path, body=None, raw=None, headers=HEAD):
+            async with http.post(PAGE + path, json=body, data=raw, headers=headers) as r:
+                return r.status, (await r.json() if "json" in r.content_type else await r.text())
+
+        async def upload(file, name=None, album="", cut=False):
+            data = file.read_bytes()
+            status, start = await post("/api/upload", {"name": name or file.name, "size": len(data), "modified": 1700000000000, "album": album})
+            if status != 200:
+                return status, start
+            offset = 0
+            while offset < len(data):
+                part = data[offset:offset + 300_000]
+                if cut and offset:  # a phone that repeats a chunk it already sent
+                    status, answer = await post(f"/api/upload/{start['id']}?offset=0", raw=part)
+                    check("morceau répété refusé, reprise au bon endroit", status == 409 and answer["received"] == offset, answer)
+                    cut = False
+                offset = (await post(f"/api/upload/{start['id']}?offset={offset}", raw=part))[1]["received"]
+            return await post(f"/api/upload/{start['id']}/finish", {})
+
+        inbox = lambda: len(list((work / "share" / "inbox").iterdir()))
+        counts = app.store.counts
+        sha = lambda p: hashlib.sha1(p.read_bytes()).hexdigest()
+
+        print("--- NAS éteint, PC éteint")
+        await nas_round()
+        status, a = await upload(photos[0], album="Été à la mer", cut=True)
+        check("dépôt accepté", status == 200 and a.get("path") == f"Nouvelles photos/Été à la mer/{photos[0].name}", a)
+        check("doublon reconnu", (await upload(photos[0], name="autre.jpg"))[1].get("already") == a["path"])
+        check("type refusé", (await upload(photos[0], name="virus.exe"))[0] == 415)
+        status, odd = await upload(photos[1], name="..\\../a:b?.jpg", album="../..")
+        check("nom dangereux neutralisé", status == 200 and ".." not in odd["path"].split("/") and odd["path"].startswith("Nouvelles photos/"), odd)
+        check("le Pi garde tout", inbox() == 2 and counts()["to_send"] == counts()["to_sort"] == 2, counts())
+
+        print("--- PC allumé, NAS éteint")
+        await sort()
+        c = counts()
+        check("trié mais toujours gardé (NAS pas servi)", c["to_sort"] == 0 and c["to_send"] == 2 and inbox() == 2, c)
+        async with http.get(PAGE + "/api/library") as r:
+            lib = await r.json()
+        check("visible dans la visionneuse", len(lib["photos"]) == 2, lib["photos"])
+        async with http.get(f"{PAGE}/view/{sha(photos[0])}") as r:
+            check("grande image servie NAS éteint", r.status == 200 and (await r.read())[:2] == b"\xff\xd8")
+
+        print("--- NAS allumé")
+        power(True)
+        await nas_round()
+        copy = NAS / a["path"]
+        check("copie identique sur le NAS", copy.exists() and copy.read_bytes() == photos[0].read_bytes())
+        check("copies du Pi libérées", inbox() == 0 and counts()["to_send"] == 0 and counts()["on_nas"] if "on_nas" in counts() else inbox() == 0, counts())
+        async with http.get(f"{PAGE}/api/original/{sha(photos[0])}", headers={"Range": "bytes=0-9"}) as r:
+            check("original relu depuis le NAS", r.status == 206 and await r.read() == photos[0].read_bytes()[:10])
+
+        print("--- NAS allumé, PC éteint")
+        clash = NAS / "Nouvelles photos" / "Conflit" / "photo.jpg"
+        clash.parent.mkdir()
+        shutil.copy(photos[2], clash)
+        status, b = await upload(photos[3], name="photo.jpg", album="Conflit")
+        status, v = await upload(video, album="Conflit")
+        await nas_round()
+        await nas_round()
+        check("nom déjà pris : l'ancienne photo est intacte", clash.read_bytes() == photos[2].read_bytes())
+        renamed = [p for p in clash.parent.glob("photo (*).jpg")]
+        check("nom déjà pris : la nouvelle est à côté", len(renamed) == 1 and renamed[0].read_bytes() == photos[3].read_bytes(), renamed)
+        check("envoyées mais gardées (PC pas passé)", counts()["to_send"] == 0 and inbox() == 2, counts())
+
+        print("--- Photos ajoutées directement sur le NAS, puis PC allumé")
+        for p in photos[4:8]:
+            (NAS / "Vacances").mkdir(exist_ok=True)
+            shutil.copy(p, NAS / "Vacances" / p.name)
+        (NAS / "Vacances" / "notes.txt").write_text("x")
+        await nas_round(relist=True)
+        check("nouveautés du NAS repérées", counts()["to_sort"] == 7, counts())
+        await sort()
+        c = counts()
+        check("tout est trié et libéré", c["to_sort"] == c["to_send"] == 0 and inbox() == 0, c)
+        async with http.get(PAGE + "/api/library") as r:
+            lib, tag = await r.json(), r.headers["ETag"]
+        check("9 éléments dont 1 vidéo", len(lib["photos"]) == 9 and sum(p[7] for p in lib["photos"]) == 1, len(lib["photos"]))
+        async with http.get(PAGE + "/api/library", headers={"If-None-Match": tag}) as r:
+            check("pas de renvoi inutile", r.status == 304)
+        check("copie de sauvegarde sur le PC", (work / "pc" / "Vacances" / photos[4].name).read_bytes() == photos[4].read_bytes())
+
+        print("--- Déplacement et disparition sur le NAS")
+        import sqlite3
+        ident = lambda: dict(sqlite3.connect(work / "photos.db").execute("SELECT path, id FROM photos"))
+        old = ident()[f"Vacances/{photos[4].name}"]
+        (NAS / "Corse").mkdir()
+        (NAS / "Vacances" / photos[4].name).rename(NAS / "Corse" / "plage.jpg")
+        (NAS / "Vacances" / photos[5].name).unlink()
+        await nas_round(relist=True)
+        await sort()
+        check("photo déplacée : même fiche", ident().get("Corse/plage.jpg") == old, ident())
+        async with http.get(PAGE + "/api/library") as r:
+            paths = [p[8] for p in (await r.json())["photos"]]
+        check("photo effacée du NAS : plus affichée", f"Vacances/{photos[5].name}" not in paths and "Corse/plage.jpg" in paths, paths)
+        check("mais la copie du PC reste", (work / "pc" / "Vacances" / photos[5].name).exists())
+        with app.store.db:
+            app.store.db.executemany("INSERT INTO files(path,bytes,mtime,on_nas,sorted,added) VALUES(?,1,1,1,1,0)", [(f"x/{i}.jpg",) for i in range(100)])
+        await nas_round(relist=True)
+        check("disparition massive ignorée et signalée", app.nas_error and "disparu" in app.nas_error and not any(p.startswith("x/") for p in app.store.missing()), app.nas_error)
+
+        print("--- Sécurité")
+        async with http.get(LAN + "/agent/todo") as r:
+            check("agent sans jeton refusé", r.status == 401)
+        async with http.get(LAN + "/api/state") as r:
+            check("page non servie sur le réseau", r.status == 401)
+        async with http.get(f"{LAN}/tv/mauvaise/{sha(photos[0])}.jpg") as r:
+            check("image TV sans la bonne clé refusée", r.status == 404)
+        async with http.get(f"{LAN}/tv/{app.tv_key}/{sha(photos[0])}.jpg") as r:
+            check("image TV servie avec la clé", r.status == 200 and r.content_type == "image/jpeg")
+        check("demande d'un autre site refusée", (await post("/api/tv/stop", {}, headers={}))[0] == 403)
+        server.ALLOWED_IP = "172.30.32.2"
+        async with http.get(PAGE + "/api/state") as r:
+            check("accès direct hors HA refusé", r.status == 403)
+        server.ALLOWED_IP = "127.0.0.1"
+        for bad in ("../../data/tv_key", "/etc/passwd", "a/../../x.jpg"):
+            try:
+                async for _ in app.nas.get(bad):
+                    pass
+                check(f"verrou NAS : {bad}", False)
+            except nas_module.NasError:
+                check(f"verrou NAS refuse {bad}", True)
+        for words in (["rm", "x"], ["put", "eA==", "zz", "1"], [""]):
+            p = await app.nas._start(words)
+            await p.communicate()
+            check(f"verrou NAS refuse « {words[0]} »", p.returncode != 0)
+        damaged = await app.nas._start(["put", app.nas._name("Vacances/abime.jpg"), "0" * 32, "1"], asyncio.subprocess.PIPE)
+        out, _ = await damaged.communicate(b"abc")
+        check("copie abîmée rejetée et effacée", out.strip() == b"DAMAGED" and not list((NAS / "Vacances").glob("abime*")), out)
+        status = await app.nas.status()
+        check("état du NAS lu", "space_free" in status and "drift_min" in status, status)
+        from sensors import entities
+        keys = [e[2] for e in entities(app.state(), {**status, "smart_health": "PASSED", "smart_5": 3})]
+        check("capteurs construits sans doublon", len(keys) == len(set(keys)))
+        value = {e[2]: e[4] for e in entities(app.state(), {"smart_health": "PASSED", "smart_5": 3})}
+        check("secteurs abîmés = problème signalé", value["nas_disque"] == "ON")
+        entities(app.state(), {})
+    print("échecs :", failures)
+    sys.exit(bool(failures))
+
+
+asyncio.run(main())

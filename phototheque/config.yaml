@@ -1,0 +1,38 @@
+name: Photothèque
+version: "0.1.0"
+slug: phototheque
+description: Dépôt de photos, synchro avec le NAS, tri par le PC et diaporama sur la TV
+url: https://github.com/silvinus/ha-mcp-toolbox
+arch:
+  - aarch64
+  - amd64
+startup: application
+boot: auto
+init: false
+homeassistant_api: true
+services:
+  - mqtt:want
+ingress: true
+ingress_port: 8099
+ingress_stream: true
+panel_icon: mdi:image-multiple
+panel_title: Photos
+panel_admin: true
+ports:
+  8098/tcp: 8098
+ports_description:
+  8098/tcp: Agent de tri du PC et images du diaporama TV
+map:
+  - share:rw
+options:
+  nas_host: ""
+  nas_user: root
+  pc_token: ""
+  lan_url: ""
+  drop_folder: Nouvelles photos
+schema:
+  nas_host: str?
+  nas_user: str
+  pc_token: password?
+  lan_url: match(^(https?://[^/]+)?$)?
+  drop_folder: str

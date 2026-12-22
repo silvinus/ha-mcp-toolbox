@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Photothèque</title>
+<style>
+:root{--bg:#14171c;--card:#1e232b;--line:#2e3540;--text:#e8ebf0;--dim:#9aa4b2;--accent:#6ea8ff;--ok:#27c48b;--warn:#ffb020}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 system-ui,sans-serif}
+header{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line);padding:8px 12px 0}
+nav{display:flex;gap:2px;overflow-x:auto;scrollbar-width:none}nav button{background:none;border:0;border-bottom:3px solid transparent;color:var(--dim);padding:10px 12px;font:inherit;cursor:pointer;white-space:nowrap}
+nav button[aria-selected=true]{color:var(--text);border-color:var(--accent)}
+main{padding:12px;max-width:1700px;margin:auto}.dim{color:var(--dim)}h2{font-size:17px;margin:18px 0 8px}[hidden]{display:none!important}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(150px,30vw),1fr));gap:6px}.covers{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.tile{position:relative;padding:0;border:0;background:var(--card);border-radius:8px;overflow:hidden;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.tile img{display:block;width:100%;aspect-ratio:1;object-fit:cover}.tile span{display:block;padding:6px 8px;font-size:13px}.round img{border-radius:50%;padding:10px}.round{text-align:center}
+.tile .tag{position:absolute;top:6px;right:6px;background:#000b;color:#fff;border-radius:10px;padding:1px 8px}
+.btn{background:var(--card);border:1px solid var(--line);color:inherit;border-radius:8px;padding:9px 14px;font:inherit;cursor:pointer}.btn.main{background:var(--accent);border-color:var(--accent);color:#0b1220;font-weight:600}.btn:disabled{opacity:.5}
+.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
+input,select{padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:inherit;font:inherit;max-width:100%}
+.drop{display:block;border:2px dashed var(--line);border-radius:14px;padding:44px 16px;text-align:center;cursor:pointer;background:var(--card)}.drop.over{border-color:var(--accent)}.drop input{position:absolute;opacity:0;width:1px;height:1px}.drop:focus-within{outline:2px solid var(--accent)}
+.status{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px;margin:12px 0}.box{background:var(--card);border-radius:12px;padding:12px 14px}.box b{display:block}.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--dim);margin-right:8px}.on{background:var(--ok)}.wait{background:var(--warn)}
+.row{display:flex;gap:10px;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line)}.row span:first-child{overflow-wrap:anywhere}.row span:last-child{color:var(--dim);text-align:right;flex:none;max-width:45%}
+progress{width:100%;accent-color:var(--accent)}textarea{width:100%;height:110px;background:var(--bg);color:inherit;border:1px solid var(--line);border-radius:8px;font:12px monospace}
+body:has(#show[open]){overflow:hidden}#show{position:fixed;inset:0;z-index:9;border:0;padding:0;margin:0;width:100%;height:100%;max-width:none;max-height:none;background:#000;color:#fff}
+#show img,#show video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+#show .tools{position:absolute;top:0;left:0;right:0;display:flex;gap:6px;justify-content:flex-end;padding:calc(8px + env(safe-area-inset-top)) 8px 24px;background:linear-gradient(#000a,#0000)}
+#show .tools button,#show .tools a,.side{background:#0008;border:0;color:#fff;border-radius:8px;min-width:44px;height:44px;font:18px system-ui;cursor:pointer;text-decoration:none;display:grid;place-items:center;padding:0 10px}
+.side{position:absolute;top:calc(50% - 32px);height:64px!important}#prev{left:6px}#next{right:6px}
+#cap{position:absolute;left:0;right:0;bottom:0;margin:0;padding:24px 14px calc(12px + env(safe-area-inset-bottom));background:linear-gradient(#0000,#000b);font-size:14px;pointer-events:none}
+#show.playing .tools,#show.playing .side{opacity:0;transition:opacity .4s}#show.playing.touched .tools,#show.playing.touched .side{opacity:1}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+</style>
+</head>
+<body>
+<header><nav role="tablist" id="tabs"></nav></header>
+<main id="main">Chargement…</main>
+<dialog id="show" aria-label="Photo"><img id="img" alt=""><video id="vid" controls playsinline hidden></video>
+<button class="side" id="prev" aria-label="Photo précédente">‹</button><button class="side" id="next" aria-label="Photo suivante">›</button>
+<div class="tools"><button id="play" aria-label="Diaporama">▶</button><a id="orig" target="_blank" rel="noopener">Original</a><button id="close" aria-label="Fermer">✕</button></div><p id="cap"></p></dialog>
+<script>
+const $=i=>document.getElementById(i),main=$('main');let P=[],G=[],S={},tab='';
+const el=(t,p={},...k)=>{const e=document.createElement(t);for(const[a,v]of Object.entries(p))a in e?e[a]=v:e.setAttribute(a,v);e.append(...k.filter(x=>x!=null));return e};
+const note=t=>el('p',{className:'dim',textContent:t});
+const date=t=>new Date(t.replace(' ','T'));
+const day=p=>!p.t?'date inconnue':p.sure?date(p.t).toLocaleDateString('fr-FR',{day:'numeric',month:'long',year:'numeric'}):date(p.t).getFullYear()+' (date incertaine)';
+const size=b=>b>1e9?(b/1e9).toFixed(1).replace('.',',')+' Go':b>1e6?Math.round(b/1e6)+' Mo':!b?'0 Ko':Math.max(1,Math.round(b/1e3))+' Ko';
+const ago=s=>{if(!s)return'jamais';const m=Math.round((Date.now()/1000-s)/60);return m<2?'à l’instant':m<60?`il y a ${m} min`:m<1440?`il y a ${Math.round(m/60)} h`:`il y a ${Math.round(m/1440)} j`};
+const plural=(n,a,b=a+'s')=>`${n.toLocaleString('fr-FR')} ${n>1?b:a}`;
+const groupBy=(a,f)=>a.reduce((m,x)=>{const k=f(x);(m.get(k)||m.set(k,[]).get(k)).push(x);return m},new Map);
+async function call(url,body,raw){const r=await fetch(url,body===undefined?{}:{method:'POST',headers:{'X-Phototheque':'1',...(raw?{}:{'Content-Type':'application/json'})},body:raw?body:JSON.stringify(body)});if(!r.ok&&r.status!==409)throw Error((await r.text()).slice(0,200)||'Erreur '+r.status);if(r.status===409&&!raw&&!(r.headers.get('content-type')||'').includes('json'))throw Error(await r.text());return r.json()}
+async function loadLibrary(){const j=await(await fetch('api/library')).json();P=j.photos.map(([s,t,sure,album,place,g,best,v,path])=>({s,t,sure,album,place,g,best,v,path}));G=j.people.map(g=>({...g,photos:g.photos.map(i=>P[i])}));names=null}
+let names=null;const who=p=>{if(!names){names=new Map;for(const g of G)for(const q of g.photos)names.set(q,[...(names.get(q)||[]),g.name])}return(names.get(p)||[]).join(', ')};
+// Bursts show their best photo only; the viewer still goes through all of them.
+const oneOf=ps=>{const seen=new Map;for(const p of ps)if(p.g){const q=seen.get(p.g);if(!q)seen.set(p.g,{best:p,n:1});else{q.n++;if(p.best)q.best=p}}return ps.filter(p=>!p.g||seen.get(p.g).best===p).map(p=>[p,p.g?seen.get(p.g).n:1])};
+const seen=new IntersectionObserver(es=>{for(const e of es)if(e.isIntersecting)e.target.more()},{rootMargin:'1200px'});
+// Tiles are added while scrolling: 20,000 at once would freeze a phone.
+function grid(ps,label){const items=oneOf(ps),box=el('div',{className:'grid'}),end=el('div');let at=0;
+ end.more=()=>{for(const[p,n]of items.slice(at,at+=120))box.append(el('button',{className:'tile',ariaLabel:day(p),onclick:()=>view(ps,ps.indexOf(p))},el('img',{src:'thumb/'+p.s,loading:'lazy',alt:''}),n>1?el('span',{className:'tag',textContent:'+'+(n-1)}):p.v?el('span',{className:'tag',textContent:'▶'}):null,label?el('span',{textContent:label(p)}):null));if(at>=items.length)seen.unobserve(end);else{seen.unobserve(end);seen.observe(end)}};
+ end.more();return el('div',{},box,end)}
+function detail(title,ps,back,label){main.replaceChildren(el('div',{className:'bar'},el('button',{className:'btn',textContent:'← Retour',onclick:back}),...actions(ps)),el('h2',{textContent:`${title} – ${plural(ps.length,'photo')}`}),grid(ps,label));scrollTo(0,0)}
+const covers=(entries,back)=>el('div',{className:'grid covers'},...entries.map(([k,ps])=>el('button',{className:'tile',onclick:()=>detail(k,ps,back)},el('img',{src:'thumb/'+ps[ps.length>>1].s,loading:'lazy',alt:''}),el('span',{textContent:`${k} · ${ps.length}`}))));
+const actions=ps=>[el('button',{className:'btn main',textContent:'▶ Diaporama',onclick:()=>{view(ps,0);play(true)}}),el('button',{className:'btn',textContent:'📺 Sur la TV',onclick:e=>tvMenu(ps,e.target)})];
+// ----- full screen viewer -----
+let set=[],at=0,timer=0;
+function view(ps,i){set=ps;at=i;if(!$('show').open){$('show').showModal();history.pushState({show:1},'')}paint()}
+function paint(){const p=set[at],v=!!p.v;$('img').hidden=v;$('vid').hidden=!v;$('vid').pause();if(v){$('vid').poster='view/'+p.s;$('vid').src='api/original/'+p.s;}else{$('vid').removeAttribute('src');$('img').src='view/'+p.s;$('img').onerror=()=>{$('img').onerror=null;$('img').src='thumb/'+p.s}}
+ $('cap').textContent=[day(p),p.place,who(p),p.album].filter(Boolean).join(' · ');$('orig').href='api/original/'+p.s;const n=set[(at+1)%set.length];if(n&&!n.v)new Image().src='view/'+n.s}
+const step=d=>{at=(at+d+set.length)%set.length;paint();if(timer)play(true)};
+let lock=null;async function play(on){clearTimeout(timer);timer=0;$('show').classList.toggle('playing',on);$('play').textContent=on?'⏸':'▶';if(on){timer=setTimeout(()=>{do at=(at+1)%set.length;while(set[at].v&&set.some(p=>!p.v));paint();play(true)},6000);try{lock||=await navigator.wakeLock?.request('screen')}catch{}}else{lock?.release();lock=null}}
+$('prev').onclick=()=>step(-1);$('next').onclick=()=>step(1);$('play').onclick=()=>play(!timer);$('close').onclick=()=>history.back();
+$('show').oncancel=e=>{e.preventDefault();history.back()};addEventListener('popstate',()=>{if($('show').open){play(false);$('vid').pause();$('show').close()}});
+addEventListener('keydown',e=>{if(!$('show').open)return;if(e.key==='ArrowRight')step(1);if(e.key==='ArrowLeft')step(-1)});
+let x0=null,hush;$('show').onpointerdown=e=>{x0=e.target===$('img')?e.clientX:null;$('show').classList.add('touched');clearTimeout(hush);hush=setTimeout(()=>$('show').classList.remove('touched'),3000)};$('show').onpointerup=e=>{if(x0!==null&&Math.abs(e.clientX-x0)>50)step(e.clientX<x0?1:-1);x0=null};$('img').draggable=false;$('show').style.touchAction='pan-y pinch-zoom';
+// ----- TV -----
+async function tvMenu(ps,button){const box=el('div',{className:'box',id:'tv'},'Recherche des écrans…');$('tv')?.remove();button.parentElement.after(box);
+ try{const list=await call('api/players');if(!list.length)return box.replaceChildren('Aucun écran Cast trouvé dans Home Assistant.');
+  const screen=el('select',{ariaLabel:'Écran'},...list.sort((a,b)=>(a.state==='unavailable')-(b.state==='unavailable')).map(p=>el('option',{value:p.id,textContent:p.name+(p.state==='unavailable'?' (éteint)':'')}))),pace=el('select',{ariaLabel:'Rythme'},...[6,10,20,30].map(n=>el('option',{value:n,textContent:n+' secondes',selected:n===10}))),mix=el('input',{type:'checkbox'}),msg=el('span',{className:'dim',role:'status'});
+  const go=el('button',{className:'btn main',textContent:'Lancer',async onclick(){go.disabled=true;try{const r=await call('api/tv',{player:screen.value,seconds:+pace.value,shuffle:mix.checked,photos:oneOf(ps).map(([p])=>p).filter(p=>!p.v).map(p=>p.s)});msg.textContent=`C’est parti : ${plural(r.total,'photo')}.`}catch(e){msg.textContent=e.message}go.disabled=false}});
+  box.replaceChildren(el('div',{className:'bar'},screen,pace,el('label',{},mix,' Mélanger'),go,el('button',{className:'btn',textContent:'Arrêter',onclick:async()=>{await call('api/tv/stop',{});msg.textContent='Arrêté.'}}),msg))}catch(e){box.textContent='Écrans indisponibles : '+e.message}}
+// ----- drop zone -----
+const queue=[];let running=false;
+async function send(file,album,line){const say=t=>line.lastChild.textContent=t;let job;try{say('0 %');job=await call('api/upload',{name:file.name,size:file.size,modified:file.lastModified,album});let got=0,tries=0;
+  while(got<file.size){try{const r=await call(`api/upload/${job.id}?offset=${got}`,file.slice(got,got+job.chunk),true);got=r.received;tries=0;say(Math.floor(100*got/file.size)+' %')}catch(e){if(++tries>6)throw e;say('reprise…');await new Promise(r=>setTimeout(r,2000*tries))}}
+  const r=await call(`api/upload/${job.id}/finish`,{});if(r.received!==undefined)throw Error('envoi incomplet');say(r.already?'déjà dans la photothèque':'reçue ✓');return true}catch(e){say('échec : '+e.message);return false}}
+async function drain(){if(running)return;running=true;while(queue.length){const j=queue.shift();if(!await send(...j)){j[2].append(el('button',{className:'btn',textContent:'Réessayer',onclick(){this.remove();queue.push(j);drain()}}))}}running=false;await refresh()}
+addEventListener('beforeunload',e=>{if(running)e.preventDefault()});
+const log=el('div');
+const views={
+ 'Souvenirs'(){const now=new Date,same=P.filter(p=>p.sure&&date(p.t).getDate()===now.getDate()&&date(p.t).getMonth()===now.getMonth()&&date(p.t).getFullYear()<now.getFullYear());
+  if(!P.length)return main.replaceChildren(note('Aucune photo triée pour l’instant. Elles apparaîtront ici dès que le PC aura envoyé son tri.'));
+  const month=P.filter(p=>p.sure&&date(p.t).getMonth()===now.getMonth()&&date(p.t).getFullYear()<now.getFullYear()),ps=same.length?same:month;
+  main.replaceChildren(el('h2',{textContent:same.length?'Ce jour-là':'Ce mois-ci, les autres années'}),el('div',{className:'bar'},...(ps.length?actions(ps):[])),...(ps.length?[...groupBy(ps,p=>date(p.t).getFullYear())].reverse().flatMap(([y,l])=>[el('h2',{textContent:`${y} · il y a ${plural(now.getFullYear()-y,'an')}`}),grid(l)]):[note('Pas de souvenir à cette date.')]))},
+ 'Personnes'(){main.replaceChildren(el('div',{className:'grid covers'},...[...G].sort((a,b)=>b.photos.length-a.photos.length).map(g=>el('button',{className:'tile round',onclick:()=>detail(g.name,g.photos,views.Personnes)},el('img',{src:'face/'+g.id,alt:'',loading:'lazy'}),el('span',{textContent:`${g.name} · ${g.photos.length}`})))));if(G.length>1)main.prepend(together())},
+ 'Dates'(){const y=groupBy(P.filter(p=>p.sure),p=>date(p.t).getFullYear());main.replaceChildren(...[...y].reverse().flatMap(([n,ps])=>[el('h2',{textContent:`${n} · ${plural(ps.length,'photo')}`}),covers([...groupBy(ps,p=>date(p.t).toLocaleDateString('fr-FR',{month:'long',year:'numeric'}))].reverse(),views.Dates)]));const u=P.filter(p=>!p.sure);if(u.length)main.append(el('h2',{textContent:'Sans date sûre'}),covers([['À situer',u]],views.Dates))},
+ 'Albums'(){main.replaceChildren(covers([...groupBy(P.filter(p=>p.album),p=>p.album)].sort((a,b)=>a[0].localeCompare(b[0],'fr',{numeric:true})),views.Albums))},
+ 'Lieux'(){main.replaceChildren(covers([...groupBy(P.filter(p=>p.place),p=>p.place)].sort((a,b)=>b[1].length-a[1].length),views.Lieux))},
+ 'Ajouter'(){const pick=el('input',{type:'file',multiple:true,accept:'image/*,video/*,.heic'}),album=el('input',{placeholder:'Album (facultatif)',ariaLabel:'Album',maxLength:80}),zone=el('label',{className:'drop'},pick,el('b',{textContent:'Glisse tes photos et vidéos ici'}),el('br'),'ou touche pour les choisir'),box=el('div',{id:'state'});
+  const add=fs=>{for(const f of fs){const line=el('div',{className:'row'},el('span',{textContent:f.name}),el('span',{textContent:'en attente'}));log.prepend(line);queue.push([f,album.value,line])}drain()};
+  pick.onchange=()=>{add(pick.files);pick.value=''};zone.ondragover=e=>{e.preventDefault();zone.classList.add('over')};zone.ondragleave=()=>zone.classList.remove('over');zone.ondrop=e=>{e.preventDefault();zone.classList.remove('over');add(e.dataTransfer.files)};
+  main.replaceChildren(el('div',{className:'bar'},album),zone,log,box);status()}
+};
+function together(){const chosen=new Set,out=el('div',{className:'bar'},el('span',{className:'dim',textContent:'Ensemble sur la photo :'}));const go=el('button',{className:'btn main',hidden:true});
+ for(const g of G)out.append(el('button',{className:'btn',textContent:g.name,ariaPressed:'false',onclick(){chosen.has(g.id)?chosen.delete(g.id):chosen.add(g.id);const on=chosen.has(g.id);this.ariaPressed=on;this.classList.toggle('main',on);const l=G.filter(x=>chosen.has(x.id));const n=l.length?l[0].photos.filter(p=>l.every(x=>x.photos.includes(p))):[];go.hidden=l.length<2||!n.length;go.textContent=`Voir ${plural(n.length,'photo')}`;go.onclick=()=>detail(l.map(x=>x.name).join(' + '),n,views.Personnes)}}));out.append(go);return out}
+function status(){const box=$('state');if(!box)return;const c=(cls,title,text)=>el('div',{className:'box'},el('b',{},el('i',{className:'dot '+cls}),title),el('span',{className:'dim',textContent:text}));
+ const n=S.nas_status||{};
+ box.replaceChildren(el('h2',{textContent:'Synchronisation'}),el('div',{className:'status'},
+  c(S.up_to_date?'on':'wait',S.up_to_date?'Tout est à jour':S.listed_at?'Il reste du travail':'Pas encore synchronisé',S.up_to_date?plural(S.total,'photo suivie','photos suivies'):[!S.listed_at&&'le NAS n’a pas encore été lu',S.to_send&&plural(S.to_send,'photo')+' à envoyer au NAS',S.to_sort&&plural(S.to_sort,'photo')+' à trier par le PC'].filter(Boolean).join(', ')),
+  c(S.nas?'on':'',!S.nas_configured?'NAS : à configurer':S.nas?'NAS allumé':'NAS éteint',S.nas_error||(n.space_free?size(n.space_free)+' libres · ':'')+'vu '+ago(S.nas_seen)),
+  c(S.pc?'on':'',!S.pc_configured?'PC : à configurer':S.pc?'PC de tri allumé':'PC de tri éteint',S.pc_job||'vu '+ago(S.pc_seen)),
+  c('on','Gardées sur le Pi',`${plural(S.local,'photo')} (${size(S.local_bytes)}) · ${size(S.free)} libres`)),
+  ...(S.waiting.length?[el('h2',{textContent:'En attente'}),...S.waiting.map(w=>el('div',{className:'row'},el('span',{textContent:w.path}),el('span',{textContent:[w.on_nas?'NAS ✓':'attend le NAS',w.sorted?'triée ✓':'attend le tri'].join(' · ')})))]:[]),
+  el('details',{},el('summary',{className:'dim',textContent:'Clé d’accès au NAS'}),el('button',{className:'btn',textContent:'Afficher la clé publique',async onclick(){try{const t=el('textarea',{readOnly:true,ariaLabel:'Clé publique'});t.value=(await call('api/nas-key',{})).key;this.replaceWith(t)}catch(e){this.after(' '+e.message)}}})))}
+let sortedAt;async function refresh(){try{S=await(await fetch('api/state')).json()}catch{return}if(S.sorted_at!==sortedAt){const first=sortedAt===undefined;sortedAt=S.sorted_at;if(!first)await loadLibrary()}if(tab==='Ajouter'&&!document.querySelector('#state textarea'))status()}
+(async()=>{try{await loadLibrary()}catch(e){main.textContent='Photothèque indisponible : '+e.message;return}
+for(const n in views)$('tabs').append(el('button',{textContent:n,role:'tab',onclick(){tab=n;for(const b of $('tabs').children)b.ariaSelected=b===this;views[n]();if(!main.textContent)main.append(note('Rien ici pour l’instant : cet onglet se remplit avec le tri du PC.'));scrollTo(0,0)}}));await refresh();$('tabs').children[P.length?0:5].click();setInterval(()=>{if(!document.hidden)refresh()},15000)})();
+</script>
+</body>
+</html>

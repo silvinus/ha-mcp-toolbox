@@ -1,0 +1,102 @@
+#!/usr/bin/perl
+# Forced command of the photo app's SSH key: lists, reads and adds photos under one folder, and tells the state of the NAS.
+# It can never overwrite, rename or delete an existing file.
+#   command="/path/photos-gate /path/to/Photos",no-pty,no-port-forwarding,... ssh-rsa AAAA...
+use strict;
+use warnings;
+use Digest::MD5;
+use Fcntl qw(O_WRONLY O_CREAT O_EXCL);
+use MIME::Base64 qw(decode_base64);
+
+my $root = $ARGV[0];
+die "bad root\n" unless defined $root && $root =~ m{^/.+} && -d $root;
+my ($action, @args) = split / /, ($ENV{SSH_ORIGINAL_COMMAND} || '');
+$action = '' unless defined $action;
+binmode STDIN;
+binmode STDOUT;
+$| = 1;
+
+sub target {
+    my $path = decode_base64($_[0] || '');
+    die "bad path\n" if $path eq '' || $path =~ m{^/|/$|//|[\x00-\x1f]} || grep { $_ eq '..' || $_ eq '.' } split m{/}, $path;
+    # No component may be a link: nothing outside the folder can be reached.
+    my $here = $root;
+    for (split m{/}, $path) { $here .= "/$_"; die "bad path\n" if -l $here; }
+    return $here;
+}
+
+sub md5_of {
+    open(my $in, '<', $_[0]) or die "unreadable\n";
+    binmode $in;
+    return Digest::MD5->new->addfile($in)->hexdigest;
+}
+
+if ($action eq 'list') {
+    chdir $root or die "no folder\n";
+    exec 'nice', 'find', '.', '-type', 'f', '!', '-name', '*.partial', '-printf', '%s\t%T@\t%P\0';
+}
+elsif ($action eq 'get') {
+    my $file = target($args[0]);
+    open(my $in, '<', $file) or die "not found\n";
+    binmode $in;
+    my $block;
+    while (read($in, $block, 1 << 18)) { print $block or exit 1; }
+}
+elsif ($action eq 'put') {
+    my ($name, $md5, $mtime) = @args;
+    die "bad md5\n" unless ($md5 || '') =~ /^[0-9a-f]{32}$/ && ($mtime || '') =~ /^\d{1,11}$/;
+    my $file = target($name);
+    if (-e $file) {
+        print md5_of($file) eq $md5 ? "OK\n" : "DIFFERENT\n";
+        exit 0;
+    }
+    my $dir = $root;
+    my @parts = split m{/}, decode_base64($name);
+    pop @parts;
+    for (@parts) { $dir .= "/$_"; mkdir $dir unless -d $dir; }
+    my $partial = "$file.partial";
+    unlink $partial if -f $partial && !-l $partial;    # left by an interrupted upload of this app
+    sysopen(my $out, $partial, O_WRONLY | O_CREAT | O_EXCL, 0644) or die "cannot write\n";
+    binmode $out;
+    my ($sum, $block) = (Digest::MD5->new);
+    while (read(STDIN, $block, 1 << 18)) { $sum->add($block); print $out $block or die "disk full\n"; }
+    close($out) or die "disk full\n";
+    if ($sum->hexdigest ne $md5 || md5_of($partial) ne $md5) { unlink $partial; print "DAMAGED\n"; exit 0; }
+    utime $mtime, $mtime, $partial;
+    # link() refuses an existing name, where rename() would replace it.
+    if (link($partial, $file)) { unlink $partial; print "OK\n"; }
+    else { unlink $partial; print "DIFFERENT\n"; }
+}
+elsif ($action eq 'status') {
+    # Read-only facts, one "key=value" per line. Anything this NAS cannot tell is simply left out.
+    my $slurp = sub { open(my $in, '<', $_[0]) or return ''; local $/; my $text = <$in>; defined $text ? $text : '' };
+    print "now=", time, "\n";
+    print "uptime=", int($1), "\n" if $slurp->('/proc/uptime') =~ /^(\d+)/;
+    print "load=$1\n" if $slurp->('/proc/loadavg') =~ /^([\d.]+)/;
+    my %memory = $slurp->('/proc/meminfo') =~ /^(\w+):\s+(\d+) kB/mg;
+    if ($memory{MemTotal}) {
+        my $free = 0;
+        $free += $memory{$_} || 0 for qw(MemFree Buffers Cached);
+        print "mem_total=", $memory{MemTotal} * 1024, "\nmem_free=", $free * 1024, "\n";
+    }
+    my $disk = '';
+    if (open(my $df, '-|', 'df', '-P', '-k', $root)) {
+        my @lines = <$df>;
+        if (@lines > 1 && $lines[-1] =~ m{^(\S+)\s+(\d+)\s+\d+\s+(\d+)}) {
+            print "space_total=", $2 * 1024, "\nspace_free=", $3 * 1024, "\n";
+            my $device = $1;
+            $disk = $1 if $device =~ m{^/dev/(sd[a-z])};
+        }
+    }
+    # The D-Link tools live outside the Debian environment that answers SSH, hence chroot into init's root.
+    if ($disk && -x '/usr/sbin/chroot' && open(my $smart, '-|', "/usr/sbin/chroot /proc/1/root /usr/bin/smartctl -d marvell -i -H -A /dev/$disk 2>/dev/null")) {
+        while (<$smart>) {
+            print "disk_model=$1\n" if /^Device Model:\s+(.+?)\s*$/;
+            print "smart_health=$1\n" if /self-assessment test result: (\w+)/;
+            print "smart_$1=$2\n" if /^\s*(4|5|9|194|197|198) \S+\s+0x\w+\s+\d+\s+\d+\s+\d+\s+\S+\s+\S+\s+\S+\s+(\d+)/;
+        }
+    }
+    my @fan = $slurp->('/mnt/root/tmp/tmp_var_userlog.log') =~ /Set Fan Speed To "(\w+)"/g;
+    print "fan=$fan[-1]\n" if @fan;
+}
+else { die "refused\n"; }

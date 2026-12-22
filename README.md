@@ -72,3 +72,9 @@ Dossier `claude_routines/` : lance Claude Code (`claude -p`) à heure fixe sur l
 # Enregistreur caméras — app Home Assistant
 
 Dossier `enregistreur_cameras/` : garde les dernières minutes de chaque caméra de HA et un clip à chaque alerte, avec une page de visionnage. Les caméras se déclarent dans les options de l'app, aucun mot de passe n'est nécessaire. Voir [enregistreur_cameras/DOCS.md](enregistreur_cameras/DOCS.md).
+
+---
+
+# Photothèque — app Home Assistant
+
+Dossier `phototheque/` : dépôt de photos, synchro avec un NAS, tri par un PC (visages, lieux, doublons), visionneuse et diaporama Cast. Voir [phototheque/DOCS.md](phototheque/DOCS.md).
