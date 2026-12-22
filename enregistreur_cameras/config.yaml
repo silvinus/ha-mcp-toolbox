@@ -1,5 +1,5 @@
 name: Enregistreur caméras
-version: "0.1.0"
+version: "0.2.0"
 slug: enregistreur_cameras
 description: Garde les dernières minutes de chaque caméra de HA et un clip à chaque alerte, sans réencodage
 url: https://github.com/silvinus/ha-mcp-toolbox
@@ -27,6 +27,7 @@ schema:
   cameras:
     - name: str
       entity: match(^camera\.[a-z0-9_]+$)
+      detect: bool?
   ring_minutes: int(15,720)
   before_minutes: int(0,10)
   after_minutes: int(1,30)

@@ -1,8 +1,9 @@
 """Camera recorder for Home Assistant: rolling buffer per camera + clips on alert.
 
 The stream comes from HA itself (WebSocket `camera/stream`), so no camera
-credentials are needed. ffmpeg only copies packets, it never decodes them
-(except for one frame when HA cannot give a snapshot).
+credentials are needed. Recording only copies packets. Decoding happens for
+cameras with `detect: true` (one tiny grey frame per second) and for one frame
+when HA cannot give a snapshot.
 """
 import asyncio
 import json
@@ -11,8 +12,10 @@ import os
 import re
 import shutil
 import time
+from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
+from statistics import median
 
 import aiohttp
 from aiohttp import web
@@ -35,10 +38,48 @@ REJECT_PREFIX = "CAMREC_REJETER_"
 SEGMENT_S = 10
 STALL_S = 60           # no new segment for this long: restart the copy
 STREAM_LAG_S = 25      # HLS delay between the scene and the file on disk
+MOTION_HOLD_S = 20     # the motion sensor stays on this long after the last motion
 REJECTED_KEEP_S = 24 * 3600
 MIN_FREE = 5 * 1024**3
 ID_RE = re.compile(r"[a-z0-9-]{1,64}")
 SEG_FORMAT = "%Y%m%d-%H%M%S"
+
+
+GRID_W, GRID_H = 80, 44  # size of the frames compared for motion
+
+
+class MotionDetector:
+    """Motion from one tiny grey frame per second. Calibrated on real footage:
+    an empty garage stays under 2 % of changed points, a person gives 3 to 50 %."""
+
+    SKIP = 5 * GRID_W     # top rows: the camera prints its clock there
+    POINT_DIFF = 20       # grey levels, after removing the overall brightness shift
+    MOTION = 0.025        # share of changed points that counts as motion
+    LIGHT = 0.60          # above this the light changed or the camera turned
+    SETTLE_FRAMES = 5     # ignored after a light change (exposure settles)
+    START_FRAMES = 15     # ignored at start (a rebooted camera swings around)
+
+    def __init__(self):
+        self.previous, self.quiet, self.hits = None, self.START_FRAMES, deque(maxlen=3)
+
+    def feed(self, frame):
+        """True when at least 2 of the last 3 frames moved."""
+        frame = frame[self.SKIP:]
+        previous, self.previous = self.previous, frame
+        if previous is None:
+            return False
+        diffs = [a - b for a, b in zip(frame, previous)]
+        shift = median(diffs)
+        changed = sum(abs(d - shift) > self.POINT_DIFF for d in diffs) / len(diffs)
+        if changed > self.LIGHT:
+            self.quiet = max(self.quiet, self.SETTLE_FRAMES)
+            self.hits.clear()
+            return False
+        if self.quiet:
+            self.quiet -= 1
+            return False
+        self.hits.append(changed >= self.MOTION)
+        return sum(self.hits) >= 2
 
 
 def seg_time(path):
@@ -186,6 +227,37 @@ class Camera:
         self.slug = self.entity.split(".", 1)[1]
         self.dir = RING / self.slug
         self.error = None
+        self.detect = bool(conf.get("detect"))
+        self.motion, self.last_motion = False, 0.0
+
+    async def publish_motion(self):
+        ident = re.sub(r"[^a-z0-9]+", "_", self.slug)
+        await self.ha.set_state(f"binary_sensor.enregistreur_mouvement_{ident}", "on" if self.motion else "off", {
+            "friendly_name": f"Mouvement {self.name} (image)", "device_class": "motion"})
+
+    async def set_motion(self, motion):
+        if motion == self.motion:
+            return
+        self.motion = motion
+        log.info("%s : %s", self.name, "mouvement" if motion else "plus de mouvement")
+        try:
+            await self.publish_motion()
+        except Exception as err:
+            log.warning("Mouvement non transmis à Home Assistant : %s", err or type(err).__name__)
+
+    async def _watch(self, stdout):
+        detector = MotionDetector()
+        try:
+            while True:
+                if detector.feed(await stdout.readexactly(GRID_W * GRID_H)):
+                    self.last_motion = time.time()
+                    await self.set_motion(True)
+                elif self.motion and time.time() - self.last_motion > MOTION_HOLD_S:
+                    await self.set_motion(False)
+        except asyncio.IncompleteReadError:
+            pass  # ffmpeg stopped: _copy restarts it
+        finally:
+            await self.set_motion(False)
 
     def last_segment(self):
         found = segments(self.slug)
@@ -214,13 +286,18 @@ class Camera:
 
     async def _copy(self):
         url = (await self.ha.command(type="camera/stream", entity_id=self.entity))["url"]
+        watch = ("-map", "0:v:0", "-an", "-vf",
+                 f"select='isnan(prev_selected_t)+gte(abs(t-prev_selected_t),1)',"
+                 f"scale={GRID_W}:{GRID_H}:flags=area,format=gray",
+                 "-fps_mode", "passthrough", "-threads", "1", "-f", "rawvideo", "pipe:1") if self.detect else ()
         proc = await asyncio.create_subprocess_exec(
             FFMPEG, "-hide_banner", "-loglevel", "error", "-live_start_index", "-1",
             "-i", url if url.startswith("http") else HA_URL + url,
             "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy",
             "-f", "segment", "-segment_time", str(SEGMENT_S), "-segment_format", "mpegts",
-            "-strftime", "1", (self.dir / f"{SEG_FORMAT}.ts").as_posix(),
-            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
+            "-strftime", "1", (self.dir / f"{SEG_FORMAT}.ts").as_posix(), *watch,
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE if self.detect else asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.PIPE, env={**os.environ, "TZ": "UTC0"})
         started, tail = time.time(), []
         log.info("%s : enregistrement lancé", self.name)
@@ -231,7 +308,9 @@ class Camera:
                 tail.append(re.sub(r"/api/hls/\S+", "/api/hls/…", line.decode(errors="replace").strip()))
                 del tail[:-3]
 
-        reader = asyncio.create_task(read_errors())
+        readers = [asyncio.create_task(read_errors())]
+        if self.detect:
+            readers.append(asyncio.create_task(self._watch(proc.stdout)))
         try:
             while proc.returncode is None:
                 try:
@@ -241,6 +320,8 @@ class Camera:
                 last = self.last_segment() or 0
                 if last >= started - 1:
                     self.error = None
+                if self.detect and readers[1].done() and proc.returncode is None:
+                    raise RuntimeError("la détection de mouvement s'est arrêtée")
                 if time.time() - max(last, started) > STALL_S:
                     raise RuntimeError("le flux n'avance plus, je le relance")
                 if shutil.disk_usage(ROOT).free < MIN_FREE:
@@ -250,7 +331,9 @@ class Camera:
             if proc.returncode is None:
                 proc.kill()
                 await proc.wait()
-            reader.cancel()
+            for task in readers:
+                task.cancel()
+            await asyncio.gather(*readers, return_exceptions=True)
 
 
 class Recorder:
@@ -387,6 +470,9 @@ class Recorder:
                 "friendly_name": "Clips caméras à voir", "icon": "mdi:cctv", "unit_of_measurement": "clips",
                 "cameras": {c.name: "enregistre" if c.is_recording() else (c.error or "en attente")
                             for c in self.cameras}})
+            for camera in self.cameras:  # HA forgets these states when it restarts
+                if camera.detect:
+                    await camera.publish_motion()
         except Exception as err:
             log.warning("Capteur non publié : %s", err or type(err).__name__)
 

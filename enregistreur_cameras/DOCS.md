@@ -25,6 +25,10 @@ Une automatisation envoie l'événement `enregistreur_cameras_alerte` :
 
 Ajouter à la notification mobile une action `CAMREC_REJETER_<id>`.
 
+## Détecter le mouvement sur l'image
+
+Avec `detect: true` sur une caméra, l'app compare une petite image par seconde et publie `binary_sensor.enregistreur_mouvement_<caméra>`. Quand presque toute l'image change d'un coup (lumière, vision de nuit, caméra qui tourne), elle ignore les 5 secondes qui suivent. Un changement de lumière limité à une partie de l'image peut encore déclencher.
+
 ## Capteur
 
 `sensor.enregistreur_cameras` : nombre de clips à voir, avec l'état de chaque caméra en attribut.
