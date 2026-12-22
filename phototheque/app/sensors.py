@@ -1,4 +1,5 @@
 """Publishes the state of the sync, the sorting PC and the NAS as Home Assistant entities (MQTT discovery)."""
+import asyncio
 import json
 import logging
 from datetime import datetime, timezone
@@ -81,7 +82,11 @@ class Publisher:
         if found.get("username"):
             client.username_pw_set(found["username"], found.get("password"))
         client.will_set(f"{PREFIX}/status", "offline", retain=True)
-        client.on_connect = lambda c, *_: c.publish(f"{PREFIX}/status", "online", retain=True)
+
+        def connected(c, *_):
+            self.announced = False  # the broker may have lost everything
+            c.publish(f"{PREFIX}/status", "online", retain=True)
+        client.on_connect = connected
         client.connect_async(found["host"], int(found["port"]))
         client.loop_start()
         self.client = client
@@ -90,11 +95,18 @@ class Publisher:
     async def publish(self, state, nas):
         if self.client is None and not await self.connect():
             return
+        for _ in range(50):  # version 1 drops what is sent before the connection is up
+            if self.client.is_connected():
+                break
+            await asyncio.sleep(0.1)
+        else:
+            raise ConnectionError("le serveur MQTT ne répond pas")
+        announce, self.announced = not self.announced, True
         send = self.client.publish
         send(f"{PREFIX}/nas/status", "online" if state["nas"] else "offline", retain=True)
         for device, component, key, name, value, extra in entities(state, nas):
             topic = f"{PREFIX}/{key}/state"
-            if not self.announced:
+            if announce:
                 extra = dict(extra)
                 topics = [f"{PREFIX}/status"] + ([f"{PREFIX}/nas/status"] if extra.pop("live", False) else [])
                 object_id = key if key.startswith("nas") else f"{PREFIX}_{key}"
@@ -105,7 +117,6 @@ class Publisher:
                     extra["unit_of_measurement"] = extra.pop("unit")
                 send(f"homeassistant/{component}/{PREFIX}/{key}/config", json.dumps({**config, **extra}), retain=True)
             send(topic, "None" if value is None else str(value), retain=True)  # "None" is shown as unknown
-        self.announced = True
 
     def close(self):
         if self.client:

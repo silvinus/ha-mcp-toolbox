@@ -1,5 +1,9 @@
 # Journal
 
+## 0.1.2
+
+- Capteurs : annoncés seulement une fois la connexion établie, et de nouveau après une coupure.
+
 ## 0.1.1
 
 - Capteurs : compatible avec la version de paho-mqtt d'Alpine. L'état du NAS est relu dès la minute suivante après un échec.
