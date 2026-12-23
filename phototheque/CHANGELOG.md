@@ -1,5 +1,11 @@
 # Journal
 
+## 0.6.0
+
+- Souvenirs du jour dans Home Assistant : un capteur avec le nombre de photos et les années, et une image du jour. De quoi faire une notification, même PC éteint.
+- Souvenirs du jour sur la TV depuis Home Assistant : publier le nom de l'écran sur `phototheque/tv/souvenirs`.
+- L'onglet « Souvenirs » ne montre plus les captures d'écran ni les photos presque noires.
+
 ## 0.5.0
 
 - L'agent de tri raconte ce qu'il fait : nouvelles photos, copie, tri, problèmes. L'app en fait des capteurs, un journal et un événement Home Assistant.

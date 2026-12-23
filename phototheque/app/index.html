@@ -139,9 +139,9 @@ function pending(){const l=S.edits||[],box=el('div'),msg=el('p',{className:'dim'
  if(J.undo&&!l.some(e=>e.kind==='undo'))box.append(el('h2',{textContent:'Dernière modification appliquée'}),el('div',{className:'row'},el('span',{textContent:J.undo.label}),el('span',{},el('button',{className:'btn',textContent:'Annuler',onclick:()=>act(()=>edit({kind:'undo',...J.undo}))}))));
  box.append(msg);return box}
 const views={
- 'Souvenirs'(){const now=new Date,same=P.filter(p=>p.sure&&date(p.t).getDate()===now.getDate()&&date(p.t).getMonth()===now.getMonth()&&date(p.t).getFullYear()<now.getFullYear());
+ 'Souvenirs'(){const now=new Date,useless=new Set([...[...N.values()].flat(),...K]),same=P.filter(p=>!useless.has(p)&&p.sure&&date(p.t).getDate()===now.getDate()&&date(p.t).getMonth()===now.getMonth()&&date(p.t).getFullYear()<now.getFullYear());
   if(!P.length)return main.replaceChildren(note('Aucune photo triée pour l’instant. Elles apparaîtront ici dès que le PC aura envoyé son tri.'));
-  const month=P.filter(p=>p.sure&&date(p.t).getMonth()===now.getMonth()&&date(p.t).getFullYear()<now.getFullYear()),ps=same.length?same:month;
+  const month=P.filter(p=>!useless.has(p)&&p.sure&&date(p.t).getMonth()===now.getMonth()&&date(p.t).getFullYear()<now.getFullYear()),ps=same.length?same:month;
   main.replaceChildren(el('h2',{textContent:same.length?'Ce jour-là':'Ce mois-ci, les autres années'}),el('div',{className:'bar'},...(ps.length?actions(ps):[])),...(ps.length?[...groupBy(ps,p=>date(p.t).getFullYear())].reverse().flatMap(([y,l])=>[el('h2',{textContent:`${y} · il y a ${plural(now.getFullYear()-y,'an')}`}),grid(l)]):[note('Pas de souvenir à cette date.')]))},
  'Personnes'(){main.replaceChildren(...(G.length>1?[together()]:[]),faces([...G].sort((a,b)=>b.photos.length-a.photos.length),views.Personnes),...(U.length?[el('h2',{textContent:`À nommer · ${plural(U.length,'groupe')}`}),note('Ouvre un groupe pour dire qui c’est. Tu peux laisser les inconnus.'),faces(U,views.Personnes)]:[]))},
  'À trier'(){const back=views['À trier'],msg=el('p',{className:'dim',role:'status'}),keep=ps=>async()=>{try{await edit({kind:'keep',photos:ps.map(p=>p.s)});back()}catch(x){msg.textContent='Non enregistré : '+x.message}},left=[...K];

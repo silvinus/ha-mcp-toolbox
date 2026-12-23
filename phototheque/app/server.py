@@ -20,6 +20,7 @@ import aiohttp
 from aiohttp import web
 
 from edits import Edits
+import memories
 from nas import Nas, NasError
 from sensors import EVENTS, Publisher
 from store import MEDIA, VIDEOS, Store, clean_name
@@ -67,6 +68,7 @@ class App:
         self.listed_ok = False  # a listing succeeded since the NAS came on
         self.wake = asyncio.Event()
         self.library, self.library_tag = None, None
+        self.memory, self.memory_key = None, None
         self.uploads, self.fetching = {}, {}
         self.tv, self.tv_task = None, None
         self.session = None
@@ -156,6 +158,31 @@ class App:
             "free": shutil.disk_usage(ROOT).free, "tv": self.tv,
         }
 
+    def memories_of_today(self):
+        """The photos of this day in the other years, or None. Kept until the day or the library changes."""
+        file, today = ROOT / "snapshot.db", datetime.now().date()
+        if not file.exists():
+            return None
+        thrown = set()
+        for edit in self.edits.list():
+            if edit["state"] != "refused" and edit["kind"] in ("throw", "restore"):
+                (thrown.update if edit["kind"] == "throw" else thrown.difference_update)(edit["photos"])
+        key = (today, file.stat().st_mtime_ns, frozenset(thrown))
+        if key != self.memory_key:
+            self.memory, self.memory_key = memories.of_day(file, today, thrown), key
+        return self.memory
+
+    async def order(self, topic, text):
+        """Asked by Home Assistant over MQTT: show the memories of the day on this screen."""
+        found = self.memories_of_today()
+        if not found:
+            log.info("Pas de souvenir aujourd'hui, rien à montrer")
+            return
+        try:
+            await self.start_tv(text, found["photos"], 10)
+        except web.HTTPException as error:
+            log.warning("Souvenirs non lancés : %s", error.text)
+
     async def mqtt_credentials(self):
         """The broker of Home Assistant, given by the Supervisor."""
         try:
@@ -168,7 +195,9 @@ class App:
     async def publish(self):
         try:
             async with self.publishing:
-                await self.publisher.publish(self.state(), self.nas_status)
+                found = self.memories_of_today()
+                picture = found and ROOT / "view" / found["cover"][:2] / f"{found['cover']}.jpg"
+                await self.publisher.publish({**self.state(), "memories": found}, self.nas_status, picture)
                 while self.news and self.publisher.client:
                     self.publisher.fire(self.news.pop(0))
         except Exception as error:
@@ -430,21 +459,23 @@ class App:
 
     async def tv_start(self, request):
         body = await request.json()
+        await self.start_tv(str(body["player"]), body["photos"], int(body.get("seconds", 10)), body.get("shuffle"))
+        return web.json_response(self.tv)
+
+    async def start_tv(self, player, photos, seconds, shuffle=False):
         clips = self.clips()
-        photos = [s for s in body["photos"] if SHA1.fullmatch(str(s)) and (
+        photos = [s for s in photos if SHA1.fullmatch(str(s)) and (
             clips[s] and self.nas_online if s in clips else (ROOT / "view" / s[:2] / f"{s}.jpg").exists())]
-        player = str(body["player"])
         if not photos or not re.fullmatch(r"media_player\.[a-z0-9_]+", player):
             raise web.HTTPBadRequest(text="Aucune photo à montrer sur cet écran.")
         base = (self.opt.get("lan_url") or "").rstrip("/")
         if not base:
             raise web.HTTPConflict(text="Indique l'adresse du Pi (lan_url) dans les options de l'app.")
-        if body.get("shuffle"):
+        if shuffle:
             random.shuffle(photos)
         await self.stop_tv()
         self.tv = {"player": player, "position": 0, "total": len(photos)}
-        self.tv_task = asyncio.create_task(self.run_tv(player, photos, min(max(int(body.get("seconds", 10)), 5), 120), base, clips))
-        return web.json_response(self.tv)
+        self.tv_task = asyncio.create_task(self.run_tv(player, photos, min(max(seconds, 5), 120), base, clips))
 
     @staticmethod
     def clips():
@@ -684,6 +715,7 @@ class App:
     async def run(self):
         self.clean_uploads()
         self.store.clean()
+        self.publisher.listen(asyncio.get_running_loop(), self.order)
         async with aiohttp.ClientSession() as self.session:
             for app, port in ((self.pages(), PORT), (self.lan(), LAN_PORT)):
                 runner = web.AppRunner(app, access_log=None)

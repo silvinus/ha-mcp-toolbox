@@ -48,6 +48,8 @@ Deux appareils créés par MQTT : **Photothèque** (synchronisation, photos en a
 
 `event.phototheque_agent_evenement` se déclenche à chaque étape de l'agent, avec un `titre` et un `message` : `nouvelles`, `copie`, `tri`, `trie`, `probleme`. Pratique pour une notification.
 
+`sensor.phototheque_souvenirs` compte les photos prises le même jour les autres années (attributs `titre`, `message`, `annees`), et `image.phototheque_souvenir` en montre une. Pour les voir sur une TV : action `mqtt.publish`, sujet `phototheque/tv/souvenirs`, contenu `media_player.<écran>`.
+
 ## Test
 
 `python dev/test_phototheque.py <dossier vide> <photos d'exemple> <agent.py> <python de l'agent>`

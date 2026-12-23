@@ -16,6 +16,7 @@ PREFIX = "phototheque"
 LIBRARY = {"identifiers": [PREFIX], "name": "Photothèque", "manufacturer": "silvinus", "model": "Home Assistant app"}
 NAS = {"identifiers": [f"{PREFIX}_nas"], "name": "NAS", "manufacturer": "D-Link", "via_device": PREFIX}
 GB = 1e9
+ORDERS = f"{PREFIX}/tv/souvenirs"  # the name of a screen: shows the memories of the day there
 EVENTS = ["nouvelles", "copie", "tri", "trie", "probleme"]
 
 
@@ -52,6 +53,15 @@ def _agent(state):
     ]
 
 
+def _memories(state):
+    found = state.get("memories") or {}
+    return [
+        (LIBRARY, "sensor", "souvenirs", "Souvenirs du jour", len(found.get("photos", [])),
+         {"unit": "photos", "icon": "mdi:calendar-heart", "attributes": {"titre": found.get("title", ""), "message": found.get("message", ""), "annees": found.get("years", []), "detail": found.get("lines", [])}}),
+        (LIBRARY, "image", "souvenir", "Souvenir du jour", None, {"image_topic": f"{PREFIX}/souvenir/image", "content_type": "image/jpeg"}),
+    ]
+
+
 def entities(state, nas):
     """(device, component, key, name, value, extra configuration). `nas` is the last status read, maybe empty."""
     def number(key):
@@ -74,6 +84,7 @@ def entities(state, nas):
         (LIBRARY, "binary_sensor", "agent", "Agent de tri", "ON" if state["pc"] else "OFF", {"device_class": "connectivity"}),
         (LIBRARY, "sensor", "agent_tache", "Tâche de l'agent", (state["pc_job"] or "Au repos") if state["pc"] else "PC éteint", {"icon": "mdi:cog-sync"}),
         *_agent(state),
+        *_memories(state),
         (LIBRARY, "sensor", "agent_vu", "Agent vu le", _time(state["pc_seen"]), {"device_class": "timestamp"}),
         (LIBRARY, "sensor", "dernier_tri", "Dernier tri", _time(state["sorted_at"]), {"device_class": "timestamp"}),
         (LIBRARY, "sensor", "derniere_liste", "Dernière lecture du NAS", _time(state["listed_at"]), {"device_class": "timestamp"}),
@@ -102,6 +113,11 @@ def entities(state, nas):
 class Publisher:
     def __init__(self, credentials):
         self.credentials, self.client, self.announced = credentials, None, False
+        self.loop, self.order, self.picture = None, None, None
+
+    def listen(self, loop, order):
+        """`order(topic, text)` is a coroutine function, called in `loop` for what Home Assistant asks."""
+        self.loop, self.order = loop, order
 
     async def connect(self):
         found = await self.credentials()
@@ -117,13 +133,18 @@ class Publisher:
         def connected(c, *_):
             self.announced = False  # the broker may have lost everything
             c.publish(f"{PREFIX}/status", "online", retain=True)
-        client.on_connect = connected
+            c.subscribe(ORDERS)
+
+        def received(_, __, message):  # in the thread of the MQTT library
+            if self.order and not message.retain:
+                asyncio.run_coroutine_threadsafe(self.order(message.topic, message.payload.decode(errors="replace")[:200]), self.loop)
+        client.on_connect, client.on_message = connected, received
         client.connect_async(found["host"], int(found["port"]))
         client.loop_start()
         self.client = client
         return True
 
-    async def publish(self, state, nas):
+    async def publish(self, state, nas, picture=None):
         if self.client is None and not await self.connect():
             return
         for _ in range(50):  # version 1 drops what is sent before the connection is up
@@ -134,6 +155,10 @@ class Publisher:
             raise ConnectionError("le serveur MQTT ne répond pas")
         announce, self.announced = not self.announced, True
         send = self.client.publish
+        picture = picture if picture and picture.exists() else None
+        if announce or picture != self.picture:  # before the text, which may trigger a notification
+            send(f"{PREFIX}/souvenir/image", picture.read_bytes() if picture else b"", retain=True)
+            self.picture = picture
         send(f"{PREFIX}/nas/status", "online" if state["nas"] else "offline", retain=True)
         for device, component, key, name, value, extra in entities(state, nas):
             topic = f"{PREFIX}/{key}/state"
@@ -145,13 +170,15 @@ class Publisher:
                 config = {
                     "name": name, "unique_id": f"{PREFIX}_{key}", "default_entity_id": f"{component}.{object_id}", "state_topic": topic,
                     "availability": [{"topic": t} for t in topics], "availability_mode": "all", "device": device}
+                if component == "image":
+                    del config["state_topic"]
                 if "unit" in extra:
                     extra["unit_of_measurement"] = extra.pop("unit")
                 if attributes is not None:
                     extra["json_attributes_topic"] = f"{PREFIX}/{key}/attributes"
                 send(f"homeassistant/{component}/{PREFIX}/{key}/config", json.dumps({**config, **extra}), retain=True)
-            if component == "event":
-                continue  # something that happens, not a state: see fire()
+            if component in ("event", "image"):
+                continue  # not a state: see fire() and the picture above
             if attributes is not None:
                 send(f"{PREFIX}/{key}/attributes", json.dumps(attributes, ensure_ascii=False), retain=True)
             send(topic, "None" if value is None else str(value), retain=True)  # "None" is shown as unknown

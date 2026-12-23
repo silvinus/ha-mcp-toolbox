@@ -3,10 +3,12 @@
     python dev/test_phototheque.py <work dir> <folder with sample photos> <agent.py> <python of the agent>
 """
 import asyncio
+import contextlib
 import hashlib
 import json
 import os
 import shutil
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -392,6 +394,47 @@ async def main():
         app.pc_seen = 0
         value = {e[2]: e[4] for e in entities(app.state(), {})}
         check("PC éteint : rien en cours", value["agent_progression"] is None and value["onedrive"] == "PC éteint", value)
+        print("--- Souvenirs du jour")
+        from datetime import date as day_of
+        import memories
+        file, h = work / "souvenirs.db", lambda n: f"{n:040x}"
+        with contextlib.closing(sqlite3.connect(file)) as db, db:
+            db.executescript("CREATE TABLE photos(sha1, path, bytes, taken_at, sure, album, place, burst, best, dark); CREATE TABLE people(id, name, face, ref);"
+                             "CREATE TABLE presence(person, sha1); CREATE TABLE junk(sha1, kind);")
+            add = lambda n, taken, name="a.jpg", sure=1, burst=None, best=0, dark=0: db.execute(
+                "INSERT INTO photos VALUES(?,?,1,?,?,NULL,'Lyon (Rhône)',?,?,?)", (h(n), name, taken, sure, burst, best, dark))
+            add(1, "2018-12-23 10:00:00"), add(2, "2018-12-23 11:00:00", burst=1, best=1), add(3, "2018-12-23 11:00:01", burst=1), add(4, "2025-12-23 09:00:00", "v.mp4")
+            add(5, "2026-12-23 09:00:00"), add(6, "2020-12-23 09:00:00", sure=0), add(7, "2020-12-23 09:00:00", dark=1), add(8, "2020-12-23 09:00:00"), add(9, "2020-12-24 09:00:00")
+            db.execute("INSERT INTO junk VALUES(?, 'capture')", (h(8),))
+            db.execute("INSERT INTO people VALUES(1, 'Lena', NULL, 'f1')"), db.execute("INSERT INTO presence VALUES(1, ?)", (h(2),))
+        found = memories.of_day(file, day_of(2026, 12, 23))
+        check("souvenirs : les bonnes photos, dans l'ordre", found["photos"] == [h(1), h(2), h(4)] and found["years"] == [2025, 2018], found)
+        check("souvenirs : photo d'une personne connue, texte", found["cover"] == h(2) and found["title"] == "Il y a 8 ans" and found["message"].endswith("2018 : 2 photos (Lena · Lyon (Rhône))"), found)
+        check("souvenirs : photo jetée retirée, jour vide", memories.of_day(file, day_of(2026, 12, 23), {h(2)})["cover"] == h(1) and memories.of_day(file, day_of(2026, 1, 1)) is None)
+        sent.clear()
+        picture = work / "image.jpg"
+        picture.write_bytes(b"jpeg")
+        app.publisher.announced = False
+        await app.publisher.publish({**app.state(), "memories": found}, {}, picture)
+        topics = {t: b for t, b, _ in sent}
+        config = json.loads(topics["homeassistant/image/phototheque/souvenir/config"])
+        check("souvenirs : capteur et image publiés", topics["phototheque/souvenirs/state"] == "3" and topics["phototheque/souvenir/image"] == b"jpeg"
+              and config["image_topic"] == "phototheque/souvenir/image" and "state_topic" not in config, config)
+        sent.clear()
+        await app.publisher.publish({**app.state(), "memories": found}, {}, picture)
+        check("souvenirs : image non renvoyée sans raison", not any(t == "phototheque/souvenir/image" for t, _, _ in sent))
+        started = []
+
+        async def fake_tv(player, photos, seconds, shuffle=False):
+            started.append((player, photos))
+        app.memories_of_today, app.start_tv = lambda: found, fake_tv
+        await app.order("x", "media_player.salon")
+        app.memories_of_today = lambda: None
+        await app.order("x", "media_player.salon")
+        check("souvenirs : TV lancée, sauf jour vide", started == [("media_player.salon", found["photos"])], started)
+        app.memories_of_today = lambda: server.App.memories_of_today(app)
+        app.memories_of_today()
+        check("souvenirs : lus dans la vraie photothèque", app.memory_key is not None)
     print("échecs :", failures)
     sys.exit(bool(failures))
 
