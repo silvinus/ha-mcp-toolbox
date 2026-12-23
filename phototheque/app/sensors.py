@@ -17,6 +17,7 @@ LIBRARY = {"identifiers": [PREFIX], "name": "Photothèque", "manufacturer": "sil
 NAS = {"identifiers": [f"{PREFIX}_nas"], "name": "NAS", "manufacturer": "D-Link", "via_device": PREFIX}
 GB = 1e9
 ORDERS = f"{PREFIX}/tv/souvenirs"  # the name of a screen: shows the memories of the day there
+COMMAND, ANSWER = f"{PREFIX}/tv/commande", f"{PREFIX}/tv/reponse"  # {"player", "text"}: what was said, and what is shown
 EVENTS = ["nouvelles", "copie", "tri", "trie", "probleme"]
 
 
@@ -133,11 +134,11 @@ class Publisher:
         def connected(c, *_):
             self.announced = False  # the broker may have lost everything
             c.publish(f"{PREFIX}/status", "online", retain=True)
-            c.subscribe(ORDERS)
+            c.subscribe([(ORDERS, 0), (COMMAND, 0)])
 
         def received(_, __, message):  # in the thread of the MQTT library
             if self.order and not message.retain:
-                asyncio.run_coroutine_threadsafe(self.order(message.topic, message.payload.decode(errors="replace")[:200]), self.loop)
+                asyncio.run_coroutine_threadsafe(self.order(message.topic, message.payload.decode(errors="replace")[:600]), self.loop)
         client.on_connect, client.on_message = connected, received
         client.connect_async(found["host"], int(found["port"]))
         client.loop_start()
@@ -187,6 +188,10 @@ class Publisher:
         """Not retained: a restart must not announce old news again."""
         self.client.publish(f"{PREFIX}/agent_evenement/state", json.dumps(
             {"event_type": event["kind"], "titre": event["title"], "message": event["message"]}, ensure_ascii=False), qos=1)
+
+    def reply(self, text):
+        if self.client:
+            self.client.publish(ANSWER, text)
 
     def close(self):
         if self.client:

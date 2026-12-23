@@ -42,6 +42,18 @@ class Store:
             " sha1 TEXT, md5 TEXT, local INTEGER NOT NULL DEFAULT 0, on_nas INTEGER NOT NULL DEFAULT 0,"
             " sorted INTEGER NOT NULL DEFAULT 0, missing INTEGER NOT NULL DEFAULT 0, added REAL NOT NULL)")
         self.db.execute("CREATE INDEX IF NOT EXISTS files_sha1 ON files(sha1)")
+        self.db.execute("CREATE TABLE IF NOT EXISTS favorites(sha1 TEXT PRIMARY KEY, at REAL NOT NULL)")
+        self.db.execute("CREATE TABLE IF NOT EXISTS films(year INTEGER PRIMARY KEY, music TEXT NOT NULL, at REAL NOT NULL, error TEXT)")  # asked to the PC
+
+    def favorites(self):
+        return [r[0] for r in self.db.execute("SELECT sha1 FROM favorites ORDER BY at DESC")]
+
+    def favorite(self, sha1, on):
+        with self.db:
+            if on:
+                self.db.execute("INSERT OR IGNORE INTO favorites VALUES(?,?)", (sha1, time.time()))
+            else:
+                self.db.execute("DELETE FROM favorites WHERE sha1=?", (sha1,))
 
     def local_file(self, sha1):
         return self.inbox / sha1

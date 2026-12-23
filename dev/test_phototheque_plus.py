@@ -1,0 +1,221 @@
+"""Voice, quiz, people growing up, map, favorites, similar photos and films, on a small invented library.
+
+    python dev/test_phototheque_plus.py <work dir> <agent.py> <python of the agent>
+"""
+import asyncio
+import hashlib
+import io
+import json
+import os
+import random
+import sqlite3
+import sys
+from contextlib import closing
+from pathlib import Path
+
+work, agent, agent_python = map(Path, sys.argv[1:4])
+for name in ("share", "data"):
+    (work / name).mkdir(parents=True)
+os.environ.update(ROOT_DIR=str(work / "share"), DATA_DIR=str(work / "data"), ALLOWED_IP="127.0.0.1")
+sys.path.insert(0, str(Path(__file__).parent.parent / "phototheque" / "app"))
+import aiohttp
+from aiohttp import web
+from PIL import Image
+
+import cards
+import quiz
+import server
+
+TOKEN, PAGE, LAN = "t" * 40, "http://127.0.0.1:18097", "http://127.0.0.1:18096"
+HEAD, PC = {"X-Phototheque": "1"}, {"Authorization": "Bearer " + "t" * 40}
+failures = 0
+h = lambda n: hashlib.sha1(str(n).encode()).hexdigest()
+
+
+def check(label, ok, detail=""):
+    global failures
+    failures += not ok
+    print("OK   " if ok else "ECHEC", label, "" if ok else detail, flush=True)
+
+
+def library(file):
+    with closing(sqlite3.connect(file)) as db, db:
+        db.executescript(
+            "CREATE TABLE photos(sha1 TEXT, path TEXT, bytes INTEGER, taken_at TEXT, sure INTEGER, album TEXT, place TEXT, burst INTEGER, best INTEGER, dark INTEGER);"
+            "CREATE TABLE people(id INTEGER, name TEXT, face TEXT, ref TEXT); CREATE TABLE presence(person INTEGER, sha1 TEXT); CREATE TABLE junk(sha1 TEXT, kind TEXT);"
+            "CREATE TABLE to_check(person INTEGER, sha1 TEXT); CREATE TABLE last_edit(id INTEGER, label TEXT); CREATE TABLE bin(sha1 TEXT, taken_at TEXT, path TEXT); CREATE TABLE spots(sha1 TEXT, lat REAL, lon REAL); CREATE TABLE music(path TEXT, title TEXT);"
+            "CREATE TABLE growing(person INTEGER, born TEXT, year INTEGER, sha1 TEXT, taken_at TEXT, x REAL, y REAL, size REAL)")
+        names, places = ["Zelie", "Hugo", "Zoé", "Tom"], ["Lyon (Rhône)", "Brest (Finistère)", "Nice (Alpes-Maritimes)", "Lille (Nord)", "Pau (Pyrénées-Atlantiques)"]
+        for i, n in enumerate(names, 1):
+            db.execute("INSERT INTO people VALUES(?,?,NULL,?)", (i, n, f"f{i}"))
+        for n in range(160):
+            year = 2018 + n % 8
+            db.execute("INSERT INTO photos VALUES(?,?,1000,?,1,'A',?,?,?,0)", (h(n), f"A/{n}.jpg", f"{year}-0{1 + n % 9}-1{n % 9} 10:00:00", places[n % 5], 1 if n in (150, 151) else None, int(n == 150)))
+            db.execute("INSERT INTO presence VALUES(?,?)", (1 + n % 4, h(n)))
+            if n < 30:
+                db.execute("INSERT INTO spots VALUES(?,?,?)", (h(n), 45 + n / 100, 4.8))
+        db.execute("INSERT INTO junk VALUES(?, 'capture')", (h(9),))
+        db.execute("INSERT INTO music VALUES('a/b.mp3','Chanson')")
+        for i, born in ((1, "2014-03-05"), (2, None)):
+            for year in range(2018, 2026):
+                sha1 = next(h(n) for n in range(160) if 2018 + n % 8 == year and 1 + n % 4 == i) if any(2018 + n % 8 == year and 1 + n % 4 == i for n in range(160)) else h(year - 2018)
+                db.execute("INSERT INTO growing VALUES(?,?,?,?,?,.5,.4,.2)", (i, born, year, sha1, f"{year}-07-01 10:00:00"))
+
+
+async def main():
+    app = server.App({"pc_token": TOKEN, "drop_folder": "Nouvelles photos", "lan_url": LAN}, None)
+    root = work / "share"
+    library(root / "snapshot.db")
+    for n in range(160):
+        file = root / "view" / h(n)[:2] / f"{h(n)}.jpg"
+        file.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (640, 480) if n % 2 else (480, 640), (n, 90, 200 - n)).save(file)
+
+    print("--- Quiz")
+    file = root / "snapshot.db"
+    good, kinds = True, set()
+    for seed in range(60):
+        l = quiz.questions(file, 10, {h(3)}, random.Random(seed))
+        good &= len(l) == 10 and len({q["sha1"] for q in l}) == 10
+        for q in l:
+            kinds.add(q["text"].split()[0] + q["text"].split()[1])
+            good &= len(q["options"]) == len(set(q["options"])) == 4 and 0 <= q["answer"] < 4 and q["sha1"] not in (h(3), h(9), h(151))
+            n = next(n for n in range(160) if h(n) == q["sha1"])
+            right = q["options"][q["answer"]]
+            if q["text"].startswith("En quelle"):
+                good &= right == str(2018 + n % 8)
+            if q["text"].startswith("Quel âge"):
+                good &= right == f"{int(q['more'][-4:]) - 2014} ans"
+    check("questions : quatre réponses différentes, la bonne est juste", good)
+    check("questions : les quatre sortes", len(kinds) == 4, kinds)
+    check("âges", [quiz.age_text("2014-03-05", d) for d in ("2014-03-06", "2014-07-05", "2016-03-04", "2016-03-05")] == ["naissance", "4 mois", "23 mois", "2 ans"])
+
+    print("--- Images pour la TV")
+    face = cards.crop(root / "view" / h(1)[:2] / f"{h(1)}.jpg", .02, .98, .4)
+    for name, data in {"titre": cards.title("Quiz photo", "Dix questions"), "année": cards.year(face, 2018, "2 ans"),
+                       "question": cards.question(face, 1, 10, "Quel âge a Anne-Sophie ici ?", ["Châteauneuf-de-Galaure (Drôme)", "b", "c", "d"], 1, "12 août 2018")}.items():
+        with Image.open(io.BytesIO(data)) as image:
+            check(f"image « {name} »", image.size == (1920, 1080))
+        (work / f"{name}.jpg").write_bytes(data)
+
+    async with aiohttp.ClientSession() as http:
+        app.session = http
+        for part, port in ((app.pages(), 18097), (app.lan(), 18096)):
+            runner = web.AppRunner(part, access_log=None)
+            await runner.setup()
+            await web.TCPSite(runner, "127.0.0.1", port).start()
+
+        async def get(url, **more):
+            async with http.get(url, **more) as r:
+                data = await r.read()
+                return r.status, json.loads(data) if "json" in r.content_type else data
+
+        async def post(path, body, headers=HEAD):
+            async with http.post(PAGE + path, json=body, headers=headers) as r:
+                return r.status, (await r.json() if "json" in r.content_type else await r.text())
+
+        print("--- Pages")
+        status, lib = await get(PAGE + "/api/library")
+        check("carte, musiques et portraits envoyés au téléphone", len(lib["spots"]) == 30 and lib["music"] == [["a/b.mp3", "Chanson"]] and len(lib["growing"]) == 2 and lib["growing"][0]["years"][0][2] == "4 ans", lib["growing"])
+        for page in ("play.js", "play.css", "leaflet.js", "leaflet.css"):
+            check(f"{page} servi", (await get(f"{PAGE}/{page}"))[0] == 200)
+        status, data = await get(f"{PAGE}/portrait/1/2020")
+        check("portrait servi", status == 200 and data[:2] == b"\xff\xd8", status)
+        check("portrait inconnu", (await get(f"{PAGE}/portrait/1/1990"))[0] == 404)
+        status, l = await get(PAGE + "/api/quiz")
+        check("quiz servi", status == 200 and len(l) == 10)
+
+        print("--- Favoris")
+        check("cœur ajouté deux fois, gardé une fois", (await post("/api/favorite", {"photo": h(1), "on": True}))[0] == 200 and (await post("/api/favorite", {"photo": h(1), "on": True}))[1]["favorites"] == [h(1)])
+        await post("/api/favorite", {"photo": h(2), "on": True})
+        check("cœur retiré", (await post("/api/favorite", {"photo": h(1), "on": False}))[1]["favorites"] == [h(2)])
+        check("favori abîmé refusé", (await post("/api/favorite", {"photo": "x", "on": True}))[0] == 400)
+        check("favori venu d'un autre site refusé", (await post("/api/favorite", {"photo": h(1), "on": True}, {}))[0] == 403)
+        check("favoris dans l'état", (await get(PAGE + "/api/state"))[1]["favorites"] == [h(2)])
+
+        print("--- Photos similaires")
+        import numpy as np
+        base = np.random.default_rng(1).normal(size=(160, 512)).astype(np.float32)
+        base[5] = base[4] + .1 * base[5]
+        base /= np.linalg.norm(base, axis=1, keepdims=True)
+        rows = np.empty(160, np.dtype([("sha1", "V20"), ("v", "<f2", (512,))]))
+        rows["v"] = base
+        rows["sha1"] = [np.void(bytes.fromhex(h(n))) for n in range(160)]
+        (root / "models").mkdir(exist_ok=True)
+        rows.tofile(app.search.vectors)
+        app.search.download = lambda *a: asyncio.sleep(0)
+        os.environ["SEARCH_PYTHON"] = str(agent_python)
+        for name in server.Search.__init__.__globals__["FILES"]:
+            (root / "models" / name).write_bytes(b"x")  # finding similar photos must not open the model
+        status, answer = await get(f"{PAGE}/api/similar/{h(4)}")
+        check("la plus proche d'abord, sans elle-même", status == 200 and answer[0] == h(5) and h(4) not in answer and len(answer) == 60, answer if status != 200 else answer[:2])
+        check("photo sans description : liste vide", (await get(f"{PAGE}/api/similar/{'0' * 40}"))[1] == [])
+        await app.search.stop()
+
+        print("--- Films")
+        check("film demandé", (await post("/api/films", {"year": 2024, "music": "a/b.mp3"}))[1]["films_asked"][0]["year"] == 2024)
+        todo = (await get(LAN + "/agent/todo", headers=PC))[1]
+        check("le PC reçoit la demande et les favoris", todo["films"] == [{"year": 2024, "music": "a/b.mp3"}] and todo["favorites"] == [h(2)], todo)
+        async with http.post(LAN + "/agent/film/2024/failed", json={"error": "raté"}, headers=PC) as r:
+            check("échec noté, demande plus renvoyée", r.status == 200 and not (await get(LAN + "/agent/todo", headers=PC))[1]["films"] and app.films()["films_asked"][0]["error"] == "raté")
+        film = b"\0\0\0 ftypisom" + bytes(range(256)) * 5000
+        for data, headers, wanted in ((b"pas un film du tout", PC, 400), (film, {}, 401), (film, PC, 200)):
+            async with http.put(LAN + "/agent/film/2024", data=data, headers=headers) as r:
+                check(f"envoi du film : {wanted}", r.status == wanted, r.status)
+        check("film prêt, demande close", [f["year"] for f in app.films()["films"]] == [2024] and not app.films()["films_asked"])
+        check("film lu par morceaux", (await get(PAGE + "/film/2024", headers={"Range": "bytes=4-7"})) == (206, b"ftyp"))
+        check("film sur la TV : clé exigée", (await get(f"{LAN}/tv/{app.tv_key}/film-2024.mp4", headers={"Range": "bytes=4-7"})) == (206, b"ftyp") and (await get(f"{LAN}/tv/x/film-2024.mp4"))[0] == 404)
+
+        print("--- TV")
+        shown, real_sleep, real_ha = [], asyncio.sleep, app.ha
+
+        async def tv(method, path, body=None):
+            if method == "POST" and path.endswith("play_media"):
+                name = body["media_content_id"]
+                shown.append((name.rsplit("/", 1)[1], (await get(name))[0]))
+                return {}
+            tv.polls += 1
+            return {"state": "playing" if tv.polls % 3 else "idle", "attributes": {"app_id": server.CAST_APP}}
+        tv.polls = 0
+        app.ha = tv
+
+        async def play(starting):
+            shown.clear()
+            asyncio.sleep = lambda s: real_sleep(0)
+            try:
+                answer = await starting
+                await asyncio.wait_for(app.tv_task, 30)
+            finally:
+                asyncio.sleep = real_sleep
+            return answer
+        await play(app.start_quiz("media_player.x"))
+        check("quiz : titre, 10 questions et réponses, fin", len(shown) == 22 and all(n.startswith("card-") and s == 200 for n, s in shown), shown)
+        check("image de l'écran : clé exigée", (await get(f"{LAN}/tv/x/{shown[-1][0]}"))[0] == 404)
+        check("« Zelie qui grandit »", await play(app.said("media_player.x", "Zelie qui grandit")) == "Voilà Zelie au fil des années." and len(shown) == 9, shown)
+        check("« le film 2024 »", await play(app.said("media_player.x", "le film 2024")) == "Voilà le film 2024." and shown == [("film-2024.mp4", 200)], shown)
+        check("« le film de 1999 »", "pas encore" in await app.said("media_player.x", "le film de 1999"))
+        started = []
+
+        async def start(player, photos, seconds, shuffle=False):
+            started.append(photos)
+        app.start_tv = start
+
+        async def find(text):
+            return {"photos": [h(n) for n in (9, 150, 151, *range(60, 120))], "text": "la plage"}
+        app.search.find = find
+        answer = await app.said("media_player.x", "Zelie à la plage")
+        check("recherche dite : ni capture ni rafale, 40 au plus", answer == "Voilà 40 photos." and len(started[0]) == 40 and h(9) not in started[0] and h(150) in started[0] and h(151) not in started[0], answer)
+        check("« nos photos préférées »", await app.said("media_player.x", "nos photos préférées") == "Voilà les photos préférées." and started[1] == [h(2)], started[1:])
+        check("« les souvenirs du jour »", "souvenir" in await app.said("media_player.x", "les souvenirs du jour"))
+        said = []
+        app.publisher.reply = said.append
+        await app.order(server.COMMAND, json.dumps({"player": "media_player.x", "text": "Zelie"}))
+        await app.order(server.COMMAND, "abîmé")
+        await app.order(server.COMMAND, json.dumps({"player": "../x", "text": "un quiz"}))
+        check("réponse à dire publiée, demandes abîmées sans dégât", said == ["Voilà 40 photos.", "Je n'ai pas compris la demande.", "Écran inconnu."], said)
+
+    print("échecs :", failures)
+    sys.exit(bool(failures))
+
+
+asyncio.run(main())

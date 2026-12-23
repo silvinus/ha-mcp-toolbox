@@ -28,6 +28,7 @@ ROW = 20 + 2 * SIZE  # sha1 of the photo, then its numbers as float16
 IDLE_S = 300
 MIN_FREE_KB = 600 * 1024  # Home Assistant comes first
 START_S = 60
+LIKE = 61  # similar photos, with the photo itself
 SPREAD, LEAST, MOST = 0.05, 30, 300  # how far below the best photo the results go
 MONTHS = "janvier fevrier mars avril mai juin juillet aout septembre octobre novembre decembre".split()
 EMPTY = set("a au aux avec ce cet cette dans de des du elle en ensemble est et il ils image images je la le les leur ma mes moi mon nos notre on ou par photo photos pour quand sa ses son sont sur tous tout un une video videos d l".split())
@@ -187,6 +188,13 @@ class Search:
         async with self.lock:
             self.used = time.time()
             await self.start()
+            try:
+                self.process.stdin.write(b'{"text": "photo", "only": []}\n')
+                await self.process.stdin.drain()
+            except OSError as error:
+                await self.stop()
+                raise Unavailable("La recherche s'est arrêtée : réessaie.") from error
+            await self.line()
 
     async def find(self, text):
         """{"photos": [sha1, best first], "text", "people", "years", "months"}"""
@@ -211,6 +219,21 @@ class Search:
             self.used = time.time()
         return {**found, "photos": [s for s in answer["photos"] if s in dates]}
 
+    async def similar(self, sha1):
+        """The photos that look the most like this one, best first."""
+        dates = await asyncio.to_thread(allowed, self.library, [], [], [])
+        async with self.lock:
+            self.used = time.time()
+            await self.start()
+            try:
+                self.process.stdin.write(json.dumps({"like": sha1}).encode() + b"\n")
+                await self.process.stdin.drain()
+            except OSError as error:
+                await self.stop()
+                raise Unavailable("La recherche s'est arrêtée : réessaie.") from error
+            answer = await self.line()
+        return [s for s in answer["photos"] if s in dates and s != sha1]
+
 
 def worker(models, vectors):
     """The process that holds the model: one question per line, one answer per line."""
@@ -219,27 +242,33 @@ def worker(models, vectors):
     except OSError:
         pass
     import numpy as np
-    import onnxruntime as ort
-    from tokenizers import Tokenizer
 
-    options = ort.SessionOptions()
-    options.intra_op_num_threads, options.enable_cpu_mem_arena, options.log_severity_level = 2, False, 3
-    token = Tokenizer.from_file(str(models / "tokenizer.json"))
-    session = ort.InferenceSession(str(models / "text.onnx"), options, providers=["CPUExecutionProvider"])
-    inputs = {i.name for i in session.get_inputs()}
-    raw = (models / "dense.safetensors").read_bytes()
-    head = 8 + int.from_bytes(raw[:8], "little")
-    weights = {name: np.frombuffer(raw[head + info["data_offsets"][0]:head + info["data_offsets"][1]], np.float32).reshape(info["shape"])
-               for name, info in json.loads(raw[8:head]).items() if name != "__metadata__"}
-    rows, stamp, place = None, None, {}
+    def load():
+        """Only for words: finding similar photos does without the model."""
+        import onnxruntime as ort
+        from tokenizers import Tokenizer
+
+        options = ort.SessionOptions()
+        options.intra_op_num_threads, options.enable_cpu_mem_arena, options.log_severity_level = 2, False, 3
+        token = Tokenizer.from_file(str(models / "tokenizer.json"))
+        session = ort.InferenceSession(str(models / "text.onnx"), options, providers=["CPUExecutionProvider"])
+        inputs = {i.name for i in session.get_inputs()}
+        raw = (models / "dense.safetensors").read_bytes()
+        head = 8 + int.from_bytes(raw[:8], "little")
+        weights = {name: np.frombuffer(raw[head + info["data_offsets"][0]:head + info["data_offsets"][1]], np.float32).reshape(info["shape"])
+                   for name, info in json.loads(raw[8:head]).items() if name != "__metadata__"}
+        return token, session, inputs, weights
+    model, rows, stamp, place = None, None, None, {}
 
     def embed(text):
+        nonlocal model
+        model = model or load()
+        token, session, inputs, weights = model
         code = token.encode(text)
         ids = np.array([code.ids[:min(sum(code.attention_mask), 120)]], np.int64)
         feed = {"input_ids": ids, "attention_mask": np.ones_like(ids), "token_type_ids": np.zeros_like(ids)}
         vector = session.run(None, {k: v for k, v in feed.items() if k in inputs})[0][0].mean(0) @ weights["linear.weight"].T + weights.get("linear.bias", 0)
         return (vector / np.linalg.norm(vector)).astype(np.float32)
-    embed("photo")
     print(json.dumps({"ready": True}), flush=True)
     for line in sys.stdin:
         ask = json.loads(line)
@@ -247,14 +276,23 @@ def worker(models, vectors):
         if now != stamp:
             rows, stamp = np.fromfile(vectors, np.dtype([("sha1", "V20"), ("v", "<f2", (SIZE,))])), now
             place = {}
-        words = embed(ask["text"])
         chosen = np.arange(len(rows))
-        if ask["only"] is not None:
-            place = place or {bytes(s).hex(): i for i, s in enumerate(rows["sha1"])}
+        place = place or {bytes(s).hex(): i for i, s in enumerate(rows["sha1"])}
+        if "like" in ask:
+            words = rows["v"][place[ask["like"]]].astype(np.float32) if ask["like"] in place else None
+        else:
+            words = embed(ask["text"])
+        if words is None:
+            print(json.dumps({"photos": []}), flush=True)
+            continue
+        if ask.get("only") is not None:
             chosen = np.array([place[s] for s in ask["only"] if s in place], np.int64)
         score = np.concatenate([rows["v"][chosen[i:i + 2000]].astype(np.float32) @ words for i in range(0, len(chosen), 2000)] or [np.zeros(0, np.float32)])
         order = np.argsort(-score)[:MOST]
-        keep = max(LEAST, int((score[order] >= score[order[0]] - SPREAD).sum())) if len(order) else 0
+        if "like" in ask:
+            keep = LIKE
+        else:
+            keep = max(LEAST, int((score[order] >= score[order[0]] - SPREAD).sum())) if len(order) else 0
         print(json.dumps({"photos": [bytes(rows["sha1"][chosen[i]]).hex() for i in order[:keep]]}), flush=True)
 
 

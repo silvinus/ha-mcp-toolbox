@@ -1,7 +1,7 @@
 // Search in plain French, answered by the Pi: the PC may be off.
 let searchText='',searchNumber=0;
 function searchTab(){
- const input=el('input',{type:'search',value:searchText,placeholder:'Léna à la plage en 2018',ariaLabel:'Que cherches-tu ?',maxLength:200,autocomplete:'off',enterKeyHint:'search'}),go=el('button',{className:'btn main',textContent:'Chercher'}),msg=el('p',{className:'dim',role:'status'}),out=el('div');
+ const input=el('input',{type:'search',value:searchText,placeholder:'Zélie à la plage en 2018',ariaLabel:'Que cherches-tu ?',maxLength:200,autocomplete:'off',enterKeyHint:'search'}),go=el('button',{className:'btn main',textContent:'Chercher'}),msg=el('p',{className:'dim',role:'status'}),out=el('div');
  const run=async()=>{const text=input.value.trim();if(!text)return;searchText=text;const mine=++searchNumber;go.disabled=true;out.replaceChildren();msg.textContent='Recherche…';
   try{const r=await call('api/search',{text});if(mine!==searchNumber)return;
    const of=new Map(P.map(p=>[p.s,p])),useless=new Set([...N.values()].flat()),found=r.photos.map(s=>of.get(s)).filter(Boolean),good=found.filter(p=>!useless.has(p)),rest=found.filter(p=>useless.has(p));

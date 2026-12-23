@@ -1,0 +1,4 @@
+#map{height:min(70dvh,720px);border-radius:10px;overflow:hidden;background:var(--card);z-index:0;margin-bottom:12px}
+.pin{border:2px solid #fff;border-radius:10px;overflow:visible;background:var(--card);box-shadow:0 2px 8px #000a}.night{filter:invert(1) hue-rotate(180deg) brightness(.95) contrast(.85)}.leaflet-container .pin img{width:100%!important;height:100%!important;object-fit:cover;border-radius:8px;display:block}.pin b{position:absolute;top:-10px;right:-10px;background:var(--accent);color:#0b1220;border-radius:12px;padding:1px 7px;font:700 12px/18px system-ui}
+.one{width:120px;margin-bottom:10px}.filmrow{align-items:center}select{max-width:100%}
+.quiz img{display:block;width:100%;max-height:48dvh;object-fit:contain;border-radius:8px;background:#000}.four{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}.four .btn{min-height:52px;white-space:normal}.four .btn:disabled{opacity:.6}.four .yes:disabled,.four .no:disabled{opacity:1}

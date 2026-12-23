@@ -1,8 +1,18 @@
 # Journal
 
+## 0.8.0
+
+- À la voix : publier une phrase sur `phototheque/tv/commande` lance la recherche, les souvenirs, les favoris, un film ou le quiz sur la TV. La réponse à dire revient sur `phototheque/tv/reponse`.
+- « Grandir » : une photo par an de chaque personne, avec son âge, sur le téléphone ou la TV.
+- Carte des photos qui ont une position GPS, dans l'onglet « Lieux ».
+- Bouton ≈ : trouver les photos qui ressemblent à celle affichée.
+- Bouton ♡ et onglet « Favoris ».
+- Film de l'année en musique, demandé depuis l'onglet « Suggestions » et fabriqué par le PC.
+- Quiz : dix questions sur les photos, sur le téléphone ou la TV.
+
 ## 0.7.0
 
-- Onglet « Recherche » : décrire la photo en français, avec si besoin un prénom, un mois ou une année (« Léna à la plage en 2018 »). Le Pi répond seul, PC éteint.
+- Onglet « Recherche » : décrire la photo en français, avec si besoin un prénom, un mois ou une année (« Zélie à la plage en 2018 »). Le Pi répond seul, PC éteint.
 - Le modèle de texte est téléchargé une fois (135 Mo). Il n'occupe la mémoire (environ 300 Mo) que pendant les recherches, et s'arrête après 5 minutes.
 
 ## 0.6.0

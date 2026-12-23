@@ -19,11 +19,13 @@ from pathlib import Path, PurePosixPath
 import aiohttp
 from aiohttp import web
 
+import cards
 from edits import Edits
 import memories
 from nas import Nas, NasError
-from search import Search, Unavailable
-from sensors import EVENTS, Publisher
+import quiz
+from search import Search, Unavailable, fold
+from sensors import COMMAND, EVENTS, Publisher
 from store import MEDIA, VIDEOS, Store, clean_name
 
 log = logging.getLogger("phototheque")
@@ -48,6 +50,9 @@ KINDS = ("thumb", "view")
 CAST_APP = "CC1AD845"  # the plain media receiver that shows our pictures
 TV_VIDEOS = {".mp4", ".m4v"}  # what this receiver can play
 TV_VIDEO_MAX_S = 180
+TV_FILM_MAX_S = 900
+TV_FOUND = 40  # photos shown after a search by voice: further down they look less and less like the words
+QUESTION_S, ANSWER_S = 18, 7
 
 
 class App:
@@ -55,7 +60,7 @@ class App:
         self.opt = options
         self.store = Store(ROOT)
         self.edits = Edits(self.store.db)
-        for name in ("uploads", "cache", *KINDS):
+        for name in ("uploads", "cache", "films", *KINDS):
             (ROOT / name).mkdir(parents=True, exist_ok=True)
         self.nas = nas or Nas(options.get("nas_host") or "", options.get("nas_user") or "root", DATA)
         self.nas_online, self.nas_seen, self.nas_error = False, None, None
@@ -72,7 +77,7 @@ class App:
         self.memory, self.memory_key = None, None
         self.search = Search(ROOT)
         self.uploads, self.fetching = {}, {}
-        self.tv, self.tv_task = None, None
+        self.tv, self.tv_task, self.cards = None, None, {}
         self.session = None
         key = DATA / "tv_key"
         if not key.exists():
@@ -160,22 +165,42 @@ class App:
             "free": shutil.disk_usage(ROOT).free, "tv": self.tv,
         }
 
+    def thrown(self):
+        """Put in the bin on the phone, while the PC has not applied it yet."""
+        thrown = set()
+        for edit in self.edits.list():
+            if edit["state"] != "refused" and edit["kind"] in ("throw", "restore"):
+                (thrown.update if edit["kind"] == "throw" else thrown.difference_update)(edit["photos"])
+        return thrown
+
     def memories_of_today(self):
         """The photos of this day in the other years, or None. Kept until the day or the library changes."""
         file, today = ROOT / "snapshot.db", datetime.now().date()
         if not file.exists():
             return None
-        thrown = set()
-        for edit in self.edits.list():
-            if edit["state"] != "refused" and edit["kind"] in ("throw", "restore"):
-                (thrown.update if edit["kind"] == "throw" else thrown.difference_update)(edit["photos"])
+        thrown = self.thrown()
         key = (today, file.stat().st_mtime_ns, frozenset(thrown))
         if key != self.memory_key:
             self.memory, self.memory_key = memories.of_day(file, today, thrown), key
         return self.memory
 
     async def order(self, topic, text):
-        """Asked by Home Assistant over MQTT: show the memories of the day on this screen."""
+        """Asked by Home Assistant over MQTT: show the memories of the day on this screen, or what was said."""
+        if topic == COMMAND:
+            try:
+                body = json.loads(text)
+                answer = await self.said(str(body["player"]), str(body["text"])[:200])
+            except (KeyError, TypeError, ValueError):
+                answer = "Je n'ai pas compris la demande."
+            except (Unavailable, web.HTTPException) as error:
+                answer = getattr(error, "text", None) or str(error)
+            except Exception as error:
+                log.warning("Demande vocale : %s", error or type(error).__name__)
+                answer = "La photothèque n'a pas pu répondre."
+            log.info("Demande vocale : %s", answer)
+            await asyncio.sleep(0.3)  # Home Assistant starts to listen just after it asked
+            self.publisher.reply(answer)
+            return
         found = self.memories_of_today()
         if not found:
             log.info("Pas de souvenir aujourd'hui, rien à montrer")
@@ -184,6 +209,65 @@ class App:
             await self.start_tv(text, found["photos"], 10)
         except web.HTTPException as error:
             log.warning("Souvenirs non lancés : %s", error.text)
+
+    async def said(self, player, text):
+        """What to show for a sentence. Returns the answer to say."""
+        plain = " ".join(re.sub(r"[^\w ]", " ", fold(text)).split())
+        plural = lambda n: f"{n} photo{'s' if n > 1 else ''}"
+        if not (ROOT / "snapshot.db").exists():
+            raise web.HTTPNotFound(text="Aucune photo triée pour l'instant.")
+        if re.search(r"\b(quiz|quizz|quizze|kwiz)\b", plain):
+            await self.start_quiz(player)
+            return "C'est parti pour le quiz !"
+        if re.search(r"\bsouvenirs?\b", plain):
+            found = self.memories_of_today()
+            if not found:
+                return "Pas de souvenir à cette date."
+            await self.start_tv(player, found["photos"], 10)
+            return f"Voilà les souvenirs du jour, {plural(len(found['photos']))}."
+        if re.search(r"\b(favoris?|favorites?|preferees?)\b", plain):
+            photos = self.store.favorites()
+            if not photos:
+                return "Il n'y a pas encore de favoris."
+            await self.start_tv(player, photos, 10, True)
+            return "Voilà les photos préférées."
+        if re.search(r"\bfilm\b", plain):
+            films = {f["year"] for f in self.films()["films"]}
+            asked = re.search(r"\b((?:19|20)\d\d)\b", plain)
+            year = int(asked[1]) if asked else max(films, default=0)
+            if year not in films:
+                return f"Le film {year} n'est pas encore fait." if asked else "Il n'y a pas encore de film."
+            await self.start_film(player, year)
+            return f"Voilà le film {year}."
+        if re.search(r"\bgrandi\w*", plain):
+            for one in sorted(quiz.growing(ROOT / "snapshot.db", self.thrown()), key=lambda g: -len(g["name"])):
+                if re.search(rf"\b{re.escape(fold(one['name']))}\b", plain):
+                    await self.start_growing(player, one)
+                    return f"Voilà {one['name']} au fil des années."
+            return "Je ne sais pas qui montrer."
+        found = await self.search.find(text)
+        thrown, clips = self.thrown(), self.clips()
+        photos = [s for s in await asyncio.to_thread(self.presentable, found["photos"]) if s not in thrown and s not in clips]
+        if found["text"]:
+            photos = photos[:TV_FOUND]
+        if not photos:
+            return "Je n'ai trouvé aucune photo."
+        await self.start_tv(player, photos, 8)
+        return f"Voilà {plural(len(photos))}."
+
+    @staticmethod
+    def presentable(photos):
+        """Without the screenshots, and with one photo per burst."""
+        with closing(sqlite3.connect(f"file:{(ROOT / 'snapshot.db').as_posix()}?mode=ro", uri=True)) as db:
+            groups = dict(db.execute("SELECT sha1, burst FROM photos WHERE burst IS NOT NULL"))
+            junk = {r[0] for r in db.execute("SELECT sha1 FROM junk")} if quiz.has(db, "junk") else ()
+        kept, seen = [], set()
+        for sha1 in photos:
+            group = groups.get(sha1)
+            if sha1 not in junk and (group is None or group not in seen):
+                seen.add(group)
+                kept.append(sha1)
+        return kept
 
     async def mqtt_credentials(self):
         """The broker of Home Assistant, given by the Supervisor."""
@@ -210,7 +294,7 @@ class App:
     def build_library(self):
         """Compact description of the sorted photos, compressed once and served as is."""
         file = ROOT / "snapshot.db"
-        photos, people, index, check, dark, undo, stories, junk, thrown = [], [], {}, [], [], None, [], {}, []
+        photos, people, index, check, dark, undo, stories, junk, thrown, spots, music = [], [], {}, [], [], None, [], {}, [], [], []
         if file.exists():
             missing = self.store.missing()
             with closing(sqlite3.connect(f"file:{file.as_posix()}?mode=ro", uri=True)) as db:
@@ -242,8 +326,13 @@ class App:
                     for of_kind in junk.values():
                         of_kind.sort()
                     thrown = [[r[0], r[1], r[2]] for r in db.execute("SELECT sha1, taken_at, path FROM bin ORDER BY taken_at, path") if r[0] not in index]
+                if quiz.has(db, "spots"):
+                    spots = [[index[r[0]], r[1], r[2]] for r in db.execute("SELECT sha1, lat, lon FROM spots") if r[0] in index]
+                if quiz.has(db, "music"):
+                    music = [list(r) for r in db.execute("SELECT path, title FROM music ORDER BY title")]
                 undo = next(({"edit": r[0], "label": r[1]} for r in db.execute("SELECT id, label FROM last_edit")), None)
-        raw = json.dumps({"photos": photos, "people": people, "check": check, "dark": dark, "undo": undo, "stories": stories, "junk": junk, "bin": thrown}, ensure_ascii=False).encode()
+        raw = json.dumps({"photos": photos, "people": people, "check": check, "dark": dark, "undo": undo, "stories": stories, "junk": junk, "bin": thrown, "spots": spots, "music": music,
+                          "growing": [{**g, "years": [[y["year"], index[y["sha1"]], y["text"]] for y in g["years"] if y["sha1"] in index]} for g in (quiz.growing(file) if file.exists() else [])]}, ensure_ascii=False).encode()
         self.library, self.library_tag = gzip.compress(raw, 5), f'"{hashlib.sha1(raw).hexdigest()}"'
 
     def path_of(self, sha1):
@@ -318,7 +407,7 @@ class App:
         return web.json_response(found)
 
     async def api_state(self, request):
-        return web.json_response({**self.state(), "waiting": self.store.waiting(), "edits": self.edits.list()})
+        return web.json_response({**self.state(), "waiting": self.store.waiting(), "edits": self.edits.list(), "favorites": self.store.favorites(), **self.films()})
 
     async def edit(self, request):
         try:
@@ -341,6 +430,88 @@ class App:
             return web.json_response(await self.search.find(text))
         except Unavailable as error:
             raise web.HTTPServiceUnavailable(text=str(error))
+
+    async def api_similar(self, request):
+        try:
+            return web.json_response(await self.search.similar(request.match_info["sha1"]))
+        except Unavailable as error:
+            raise web.HTTPServiceUnavailable(text=str(error))
+
+    async def api_favorite(self, request):
+        body = await request.json()
+        sha1, on = body["photo"], body["on"]
+        if not SHA1.fullmatch(sha1) or not isinstance(on, bool):
+            raise ValueError
+        self.store.favorite(sha1, on)
+        return web.json_response({"favorites": self.store.favorites()})
+
+    async def api_quiz(self, request):
+        file = ROOT / "snapshot.db"
+        return web.json_response(await asyncio.to_thread(quiz.questions, file, 10, self.thrown()) if file.exists() else [])
+
+    def portrait(self, person, year):
+        """The face of a person in that year, as a picture."""
+        for one in quiz.growing(ROOT / "snapshot.db") if (ROOT / "snapshot.db").exists() else []:
+            for y in one["years"]:
+                if one["person"] == person and y["year"] == year:
+                    return cards.crop(ROOT / "view" / y["sha1"][:2] / f"{y['sha1']}.jpg", y["x"], y["y"], y["size"])
+        raise web.HTTPNotFound()
+
+    async def api_portrait(self, request):
+        try:
+            picture = await asyncio.to_thread(lambda: cards.jpeg(self.portrait(int(request.match_info["person"]), int(request.match_info["year"]))))
+        except OSError as error:
+            raise web.HTTPNotFound() from error
+        return web.Response(body=picture, content_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+    # ----- films of the year, made by the PC -----
+
+    def films(self):
+        done = [{"year": int(f.stem), "bytes": f.stat().st_size, "at": f.stat().st_mtime} for f in (ROOT / "films").glob("????.mp4")]
+        return {"films": sorted(done, key=lambda f: -f["year"]), "films_asked": [dict(r) for r in self.store.db.execute("SELECT year, music, at, error FROM films ORDER BY at")]}
+
+    async def api_film_ask(self, request):
+        body = await request.json()
+        year, music = int(body["year"]), str(body.get("music") or "")[:500]
+        if not 1900 <= year <= datetime.now().year:
+            raise ValueError
+        with self.store.db:
+            self.store.db.execute("INSERT OR REPLACE INTO films VALUES(?,?,?,NULL)", (year, music, time.time()))
+        return web.json_response(self.films())
+
+    async def api_film_cancel(self, request):
+        with self.store.db:
+            self.store.db.execute("DELETE FROM films WHERE year=?", (int(request.match_info["year"]),))
+        return web.json_response(self.films())
+
+    async def api_film(self, request):
+        file = ROOT / "films" / f"{request.match_info['year']}.mp4"
+        if not file.exists():
+            raise web.HTTPNotFound()
+        how = "attachment" if "dl" in request.query else "inline"
+        return web.FileResponse(file, headers={"Content-Type": "video/mp4", "Content-Disposition": f'{how}; filename="Film {file.stem}.mp4"', "Cache-Control": "private, no-cache"})
+
+    async def agent_film(self, request):
+        year = request.match_info["year"]
+        partial = ROOT / "films" / f"{year}.partial"
+        with partial.open("wb") as out:
+            async for block in request.content.iter_chunked(1 << 18):
+                out.write(block)
+        with partial.open("rb") as film:
+            if film.read(12)[4:8] != b"ftyp" or partial.stat().st_size != request.content_length:
+                film.close()
+                partial.unlink()
+                raise web.HTTPBadRequest(text="not a complete film")
+        partial.replace(ROOT / "films" / f"{year}.mp4")
+        with self.store.db:
+            self.store.db.execute("DELETE FROM films WHERE year=?", (int(year),))
+        log.info("Film %s reçu du PC", year)
+        return web.json_response({})
+
+    async def agent_film_failed(self, request):
+        with self.store.db:
+            self.store.db.execute("UPDATE films SET error=? WHERE year=?", (str((await request.json())["error"])[:200], int(request.match_info["year"])))
+        return web.json_response({})
 
     async def api_library(self, request):
         if self.library is None:
@@ -479,16 +650,66 @@ class App:
         clips = self.clips()
         photos = [s for s in photos if SHA1.fullmatch(str(s)) and (
             clips[s] and self.nas_online if s in clips else (ROOT / "view" / s[:2] / f"{s}.jpg").exists())]
-        if not photos or not re.fullmatch(r"media_player\.[a-z0-9_]+", player):
+        if not photos:
             raise web.HTTPBadRequest(text="Aucune photo à montrer sur cet écran.")
+        if shuffle:
+            random.shuffle(photos)
+        await self.launch(player, photos, min(max(seconds, 5), 120), clips)
+
+    async def launch(self, player, items, seconds, clips=()):
+        """`items`: sha1 of photos and videos, or {"draw": function giving a JPEG, "seconds"}, or {"film": year}."""
+        if not re.fullmatch(r"media_player\.[a-z0-9_]+", player):
+            raise web.HTTPBadRequest(text="Écran inconnu.")
         base = (self.opt.get("lan_url") or "").rstrip("/")
         if not base:
             raise web.HTTPConflict(text="Indique l'adresse du Pi (lan_url) dans les options de l'app.")
-        if shuffle:
-            random.shuffle(photos)
         await self.stop_tv()
-        self.tv = {"player": player, "position": 0, "total": len(photos)}
-        self.tv_task = asyncio.create_task(self.run_tv(player, photos, min(max(seconds, 5), 120), base, clips))
+        self.cards = {}
+        self.tv = {"player": player, "position": 0, "total": len(items)}
+        self.tv_task = asyncio.create_task(self.run_tv(player, items, seconds, base, clips))
+
+    async def start_growing(self, player, one):
+        items = [{"draw": lambda y=y: cards.year(self.portrait(one["person"], y["year"]), y["year"], y["text"]), "seconds": 7} for y in one["years"]]
+        await self.launch(player, [{"draw": lambda: cards.title(one["name"], f"de {one['years'][0]['year']} à {one['years'][-1]['year']}"), "seconds": 5}, *items], 7)
+
+    async def start_quiz(self, player, count=10):
+        asked = await asyncio.to_thread(quiz.questions, ROOT / "snapshot.db", count, self.thrown())
+        if not asked:
+            raise web.HTTPConflict(text="Il n'y a pas assez de photos pour un quiz.")
+
+        def draw(n, q, solved):
+            if q["face"]:
+                picture = self.portrait(q["face"]["person"], q["face"]["year"])
+            else:
+                with cards.Image.open(ROOT / "view" / q["sha1"][:2] / f"{q['sha1']}.jpg") as image:
+                    picture = image.convert("RGB")
+            return cards.question(picture, n, len(asked), q["text"], q["options"], q["answer"] if solved else None, q["more"] if solved else "")
+        items = [{"draw": lambda: cards.title("Quiz photo", f"{len(asked)} questions. Comptez vos points !"), "seconds": 6}]
+        for n, q in enumerate(asked, 1):
+            items += [{"draw": lambda n=n, q=q, s=s: draw(n, q, s), "seconds": ANSWER_S if s else QUESTION_S} for s in (False, True)]
+        await self.launch(player, [*items, {"draw": lambda: cards.title("Fin du quiz", "Alors, combien de bonnes réponses ?"), "seconds": 12}], 10)
+
+    async def start_film(self, player, year):
+        if not (ROOT / "films" / f"{year}.mp4").exists():
+            raise web.HTTPNotFound(text="Ce film n'existe pas.")
+        await self.launch(player, [{"film": year}], 10)
+
+    async def tv_show(self, request):
+        """The quiz, a film, or somebody growing up."""
+        body = await request.json()
+        player, what = str(body["player"]), body["show"]
+        if what == "quiz":
+            await self.start_quiz(player)
+        elif what == "film":
+            await self.start_film(player, int(body["year"]))
+        elif what == "growing":
+            one = next((g for g in quiz.growing(ROOT / "snapshot.db", self.thrown()) if g["person"] == body["person"]), None)
+            if one is None:
+                raise web.HTTPNotFound(text="Pas assez de portraits de cette personne.")
+            await self.start_growing(player, one)
+        else:
+            raise ValueError
+        return web.json_response(self.tv)
 
     @staticmethod
     def clips():
@@ -500,10 +721,10 @@ class App:
             kinds = ((sha1, PurePosixPath(path).suffix.lower()) for sha1, path in db.execute("SELECT sha1, path FROM photos"))
             return {sha1: kind in TV_VIDEOS for sha1, kind in kinds if kind in VIDEOS}
 
-    async def clip_end(self, player):
+    async def clip_end(self, player, longest=TV_VIDEO_MAX_S):
         """Waits for the end of the video; a long one is cut, one that does not start is skipped."""
         start, playing = time.time(), False
-        while time.time() - start < TV_VIDEO_MAX_S:
+        while time.time() - start < longest:
             await asyncio.sleep(3)
             state = await self.ha("GET", f"/states/{player}")
             if state.get("attributes", {}).get("app_id") != CAST_APP and (playing or time.time() - start > 20):
@@ -516,9 +737,17 @@ class App:
     async def run_tv(self, player, photos, seconds, base, clips=()):
         shown = False
         try:
-            for number, sha1 in enumerate(photos):
-                clip = sha1 in clips
-                if clip:  # brought to the Pi while the previous picture is still on the screen
+            for number, item in enumerate(photos):
+                drawn, film = isinstance(item, dict) and "draw" in item, isinstance(item, dict) and "film" in item
+                sha1 = None if drawn or film else item
+                clip = film or sha1 in clips
+                if drawn:
+                    try:
+                        self.cards = {number: await asyncio.to_thread(item["draw"]), **{n: c for n, c in self.cards.items() if n == number - 1}}
+                    except (web.HTTPException, OSError) as error:
+                        log.info("Image sautée : %s", getattr(error, "text", None) or error)
+                        continue
+                elif clip and not film:  # brought to the Pi while the previous picture is still on the screen
                     try:
                         await self.original(sha1)
                     except (web.HTTPException, OSError) as error:
@@ -531,12 +760,13 @@ class App:
                         return
                 await self.ha("POST", "/services/media_player/play_media", {
                     "entity_id": player, "media_content_type": "video/mp4" if clip else "image/jpeg",
-                    "media_content_id": f"{base}/tv/{self.tv_key}/{sha1}.{'mp4' if clip else 'jpg'}"})
+                    "media_content_id": f"{base}/tv/{self.tv_key}/" + (f"card-{int(time.time())}-{number}.jpg" if drawn else f"film-{item['film']}.mp4" if film else f"{sha1}.{'mp4' if clip else 'jpg'}")})
                 self.tv = {"player": player, "position": number + 1, "total": len(photos)}
                 if clip:
-                    await self.clip_end(player)
+                    await self.clip_end(player, TV_FILM_MAX_S if film else TV_VIDEO_MAX_S)
                 else:
-                    await asyncio.sleep(seconds if shown else seconds + 5)  # the first one also starts the receiver
+                    pause = item["seconds"] if drawn else seconds
+                    await asyncio.sleep(pause if shown else pause + 5)  # the first one also starts the receiver
                 shown = True
         except asyncio.CancelledError:
             raise
@@ -566,6 +796,18 @@ class App:
         request.match_info["kind"] = "view"
         return await self.image(request)
 
+    async def tv_card(self, request):
+        card = self.cards.get(int(request.match_info["number"]))
+        if card is None or not hmac.compare_digest(request.match_info["key"].encode(), self.tv_key.encode()):
+            raise web.HTTPNotFound()
+        return web.Response(body=card, content_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    async def tv_film(self, request):
+        file = ROOT / "films" / f"{request.match_info['year']}.mp4"
+        if not hmac.compare_digest(request.match_info["key"].encode(), self.tv_key.encode()) or not file.exists():
+            raise web.HTTPNotFound()
+        return web.FileResponse(file, headers={"Content-Type": "video/mp4"})
+
     async def tv_video(self, request):
         if not hmac.compare_digest(request.match_info["key"].encode(), self.tv_key.encode()):
             raise web.HTTPNotFound()
@@ -578,7 +820,8 @@ class App:
 
     async def agent_todo(self, request):
         rows = self.store.to_sort(self.nas_online)
-        return web.json_response({"nas": self.nas_online, "todo": [dict(r) for r in rows], "snapshot": (ROOT / "snapshot.db").exists(), "vectors": self.search.tag(), "missing": sorted(self.store.missing())})
+        return web.json_response({"nas": self.nas_online, "todo": [dict(r) for r in rows], "snapshot": (ROOT / "snapshot.db").exists(), "vectors": self.search.tag(), "favorites": self.store.favorites(),
+                                  "films": [dict(r) for r in self.store.db.execute("SELECT year, music FROM films WHERE error IS NULL ORDER BY at")], "missing": sorted(self.store.missing())})
 
     async def agent_edits(self, request):
         return web.json_response({"edits": self.edits.take()})
@@ -715,7 +958,10 @@ class App:
         app = web.Application(middlewares=[self.ingress_only])
         sha1 = r"{sha1:[0-9a-f]{40}}"
         app.add_routes([
-            web.get("/", self.index), web.get("/{file:(?:stories|junk|search)\\.(?:js|css)}", self.script), web.get("/api/others", self.api_others), web.get("/api/state", self.api_state), web.get("/api/library", self.api_library), web.post("/api/search", self.api_search),
+            web.get("/", self.index), web.get("/{file:(?:stories|junk|search|play|leaflet)\\.(?:js|css)}", self.script), web.get("/api/others", self.api_others), web.get("/api/state", self.api_state), web.get("/api/library", self.api_library), web.post("/api/search", self.api_search),
+            web.get("/api/similar/" + sha1, self.api_similar), web.post("/api/favorite", self.api_favorite), web.get("/api/quiz", self.api_quiz),
+            web.get(r"/portrait/{person:\d+}/{year:\d{4}}", self.api_portrait), web.post("/api/films", self.api_film_ask),
+            web.post(r"/api/films/{year:\d{4}}/cancel", self.api_film_cancel), web.get(r"/film/{year:\d{4}}", self.api_film), web.post("/api/tv/show", self.tv_show),
             web.get("/{kind:thumb|view}/" + sha1, self.image), web.get(r"/face/{id:\d+}", self.face),
             web.get("/api/original/" + sha1, self.api_original),
             web.post("/api/edits", self.edit), web.post("/api/edits/{id:[0-9a-f]{24}}/cancel", self.edit_cancel),
@@ -729,6 +975,8 @@ class App:
         sha1 = r"{sha1:[0-9a-f]{40}}"
         app.add_routes([
             web.get("/tv/{key}/" + sha1 + ".jpg", self.tv_image), web.get("/tv/{key}/" + sha1 + ".mp4", self.tv_video),
+            web.get(r"/tv/{key}/card-{at:\d+}-{number:\d+}.jpg", self.tv_card), web.get(r"/tv/{key}/film-{year:\d{4}}.mp4", self.tv_film),
+            web.put(r"/agent/film/{year:\d{4}}", self.agent_film), web.post(r"/agent/film/{year:\d{4}}/failed", self.agent_film_failed),
             web.get("/agent/todo", self.agent_todo), web.get("/agent/edits", self.agent_edits), web.post("/agent/edits", self.agent_edits_done),
             web.post("/agent/hello", self.agent_hello), web.post("/agent/report", self.agent_report), web.get("/agent/file", self.agent_file),
             web.post("/agent/sorted", self.agent_sorted), web.get("/agent/media/{kind:thumb|view}", self.agent_media_list),

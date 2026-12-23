@@ -396,11 +396,11 @@ async def main():
         check("PC éteint : rien en cours", value["agent_progression"] is None and value["onedrive"] == "PC éteint", value)
         print("--- Recherche en français")
         import search
-        said = {"Léna à la plage en 2018": ("la plage", ["Léna"], [2018], []), "lena": ("", ["Léna"], [], []), "photos de Léna et Axel": ("", ["Axel", "Léna"], [], []),
+        said = {"Zélie à la plage en 2018": ("la plage", ["Zélie"], [2018], []), "zelie": ("", ["Zélie"], [], []), "photos de Zélie et Hugo": ("", ["Hugo", "Zélie"], [], []),
                 "un gâteau d'anniversaire": ("un gâteau d'anniversaire", [], [], []), "la neige en mars": ("la neige", [], [], [3]), "Août 2020": ("", [], [2020], [8]),
-                "un chien sur mars": ("un chien sur mars", [], [], []), "le lenadier": ("le lenadier", [], [], []), "le cœur de Zoé Lou": ("le cœur", ["Zoé Lou"], [], [])}
+                "un chien sur mars": ("un chien sur mars", [], [], []), "le zelieville": ("le zelieville", [], [], []), "le cœur de Zoé Lou": ("le cœur", ["Zoé Lou"], [], [])}
         for text, wanted in said.items():
-            got = search.understand(text, ["Léna", "Axel", "Zoé", "Zoé Lou"])
+            got = search.understand(text, ["Zélie", "Hugo", "Zoé", "Zoé Lou"])
             check(f"phrase comprise ({text})", (got[0], sorted(got[1]), got[2], got[3]) == wanted, got)
         check("descriptions envoyées par le PC", app.search.tag() and app.search.vectors.stat().st_size % search.ROW == 0, app.search.tag())
         check("modèle absent : message clair", (await post("/api/search", {"text": "un arbre"}))[0] == 503)
@@ -456,10 +456,10 @@ async def main():
             add(1, "2018-12-23 10:00:00"), add(2, "2018-12-23 11:00:00", burst=1, best=1), add(3, "2018-12-23 11:00:01", burst=1), add(4, "2025-12-23 09:00:00", "v.mp4")
             add(5, "2026-12-23 09:00:00"), add(6, "2020-12-23 09:00:00", sure=0), add(7, "2020-12-23 09:00:00", dark=1), add(8, "2020-12-23 09:00:00"), add(9, "2020-12-24 09:00:00")
             db.execute("INSERT INTO junk VALUES(?, 'capture')", (h(8),))
-            db.execute("INSERT INTO people VALUES(1, 'Lena', NULL, 'f1')"), db.execute("INSERT INTO presence VALUES(1, ?)", (h(2),))
+            db.execute("INSERT INTO people VALUES(1, 'Zelie', NULL, 'f1')"), db.execute("INSERT INTO presence VALUES(1, ?)", (h(2),))
         found = memories.of_day(file, day_of(2026, 12, 23))
         check("souvenirs : les bonnes photos, dans l'ordre", found["photos"] == [h(1), h(2), h(4)] and found["years"] == [2025, 2018], found)
-        check("souvenirs : photo d'une personne connue, texte", found["cover"] == h(2) and found["title"] == "Il y a 8 ans" and found["message"].endswith("2018 : 2 photos (Lena · Lyon (Rhône))"), found)
+        check("souvenirs : photo d'une personne connue, texte", found["cover"] == h(2) and found["title"] == "Il y a 8 ans" and found["message"].endswith("2018 : 2 photos (Zelie · Lyon (Rhône))"), found)
         check("souvenirs : photo jetée retirée, jour vide", memories.of_day(file, day_of(2026, 12, 23), {h(2)})["cover"] == h(1) and memories.of_day(file, day_of(2026, 1, 1)) is None)
         sent.clear()
         picture = work / "image.jpg"

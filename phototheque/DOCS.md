@@ -19,6 +19,18 @@ Les onglets *Personnes*, *À trier* et *Albums* permettent de nommer les visages
 
 L'onglet *Recherche* compare la phrase à la description chiffrée que le PC a faite de chaque photo. Les prénoms connus, les mois et les années servent de filtres exacts. Le calcul se fait sur le Pi, dans un programme à part, démarré à la première recherche et arrêté après 5 minutes. Il ne démarre pas si le Pi a moins de 600 Mo disponibles.
 
+## À la voix
+
+Publier `{"player": "media_player.salon", "text": "Zélie à la plage"}` sur `phototheque/tv/commande` montre le résultat sur l'écran. Le texte peut aussi parler de souvenirs, de favoris, d'un film (« le film 2026 »), d'un quiz, ou de quelqu'un « qui grandit ». La phrase à répondre est publiée sur `phototheque/tv/reponse`. Une automatisation avec un déclencheur de conversation suffit pour l'assistant vocal.
+
+## Carte
+
+Le fond de carte vient d'OpenStreetMap : leurs serveurs voient les zones affichées. Les photos et leurs positions restent sur le Pi.
+
+## Film de l'année
+
+La demande attend que le PC soit allumé. Il choisit les photos et les vidéos, ajoute la musique, puis envoie le film sur le Pi, qui le garde pour le téléphone et la TV. Les favoris sont pris en priorité.
+
 ## Dans l'onglet Média
 
 Le module `custom_components/phototheque` ajoute « Photothèque » à l'onglet Média de Home Assistant : Souvenirs, Personnes, Albums, Dates et Lieux, à envoyer sur une TV ou un écran, même NAS éteint. Il lit les images gardées par l'app et n'écrit rien. Les vidéos restent dans l'app.
@@ -55,5 +67,7 @@ Deux appareils créés par MQTT : **Photothèque** (synchronisation, photos en a
 `sensor.phototheque_souvenirs` compte les photos prises le même jour les autres années (attributs `titre`, `message`, `annees`), et `image.phototheque_souvenir` en montre une. Pour les voir sur une TV : action `mqtt.publish`, sujet `phototheque/tv/souvenirs`, contenu `media_player.<écran>`.
 
 ## Test
+
+`dev/test_phototheque_plus.py` vérifie la voix, le quiz, la carte, les favoris, les films et les photos similaires sur une petite bibliothèque inventée.
 
 `python dev/test_phototheque.py <dossier vide> <photos d'exemple> <agent.py> <python de l'agent>`
