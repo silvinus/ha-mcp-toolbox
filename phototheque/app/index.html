@@ -34,6 +34,7 @@ body:has(#show[open]){overflow:hidden}#show{position:fixed;inset:0;z-index:9;bor
 .card{display:flex;flex-direction:column;gap:4px}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 </style>
+<link rel="stylesheet" href="stories.css">
 </head>
 <body>
 <header><nav role="tablist" id="tabs"></nav></header>
@@ -41,6 +42,7 @@ body:has(#show[open]){overflow:hidden}#show{position:fixed;inset:0;z-index:9;bor
 <dialog id="show" aria-label="Photo"><img id="img" alt=""><video id="vid" controls playsinline hidden></video>
 <button class="side" id="prev" aria-label="Photo précédente">‹</button><button class="side" id="next" aria-label="Photo suivante">›</button>
 <div class="tools"><button id="play" aria-label="Diaporama">▶</button><a id="orig" target="_blank" rel="noopener">Original</a><button id="close" aria-label="Fermer">✕</button></div><p id="cap"></p></dialog>
+<script src="stories.js"></script>
 <script>
 const $=i=>document.getElementById(i),main=$('main');let P=[],G=[],U=[],C=new Map,K=[],J=null,S={},tab='';
 const el=(t,p={},...k)=>{const e=document.createElement(t);for(const[a,v]of Object.entries(p))a in e?e[a]=v:e.setAttribute(a,v);e.append(...k.filter(x=>x!=null));return e};
@@ -63,7 +65,7 @@ function build(){const all=J.people.map(g=>({...g,photos:g.photos.map(i=>P[i])})
   if(e.kind==='keep')for(const s of e.photos)dark.delete(of.get(s));
   if(e.kind==='album')for(const p of P)if(p.album===e.album)p.album=e.name}
  for(const[g,c]of C)if(!g||!c.size)C.delete(g);
- G=all.filter(g=>g.name).sort((a,b)=>a.name.localeCompare(b.name,'fr'));U=all.filter(g=>!g.name).sort((a,b)=>b.photos.length-a.photos.length);K=[...dark];names=null}
+ G=all.filter(g=>g.name).sort((a,b)=>a.name.localeCompare(b.name,'fr'));U=all.filter(g=>!g.name).sort((a,b)=>b.photos.length-a.photos.length);K=[...dark];names=null;buildStories()}
 const take=r=>{S.edits=r.edits;build()},edit=async b=>take(await call('api/edits',b));
 let names=null;const who=p=>{if(!names){names=new Map;for(const g of G)for(const q of g.photos)names.set(q,[...(names.get(q)||[]),g.name])}return(names.get(p)||[]).join(', ')};
 // Bursts show their best photo only; the viewer still goes through all of them.
@@ -127,7 +129,7 @@ function ask(g){const ps=[...C.get(g)||[]],back=views['À trier'];let i=0;const 
   el('div',{className:'big'},el('button',{className:'btn no',textContent:'Non',onclick:()=>say(false)}),el('button',{className:'btn',textContent:'Passer',onclick:()=>say(null)}),el('button',{className:'btn yes',textContent:'Oui',onclick:()=>say(true)})));
  if(!ps.length)return back();show();scrollTo(0,0)}
 addEventListener('beforeunload',e=>{if(Object.keys(unsent).length)e.preventDefault()});
-const told=e=>({name:()=>(e.refs.length>1?'Réunir avec ':'Nommer ')+e.name,answers:()=>`${plural(Object.keys(e.answers).length,'réponse')} pour ${(J.people.find(g=>g.ref===e.ref)||{}).name||'une personne'}`,keep:()=>plural(e.photos.length,'photo gardée','photos gardées'),album:()=>`Album « ${e.album} » → « ${e.name} »`,undo:()=>'Annuler : '+e.label})[e.kind]();
+const told=e=>({name:()=>(e.refs.length>1?'Réunir avec ':'Nommer ')+e.name,answers:()=>`${plural(Object.keys(e.answers).length,'réponse')} pour ${(J.people.find(g=>g.ref===e.ref)||{}).name||'une personne'}`,keep:()=>plural(e.photos.length,'photo gardée','photos gardées'),album:()=>`Album « ${e.album} » → « ${e.name} »`,undo:()=>'Annuler : '+e.label,story:()=>storyTold(e)})[e.kind]();
 function pending(){const l=S.edits||[],box=el('div'),msg=el('p',{className:'dim',role:'status'}),act=async f=>{try{await f();views[tab]()}catch(x){msg.textContent=x.message}};
  if(l.length)box.append(el('h2',{textContent:'Réponses en attente du PC'}),note(S.pc?'Le PC les applique dans la minute.':'Le PC est éteint : elles seront appliquées à son retour.'),...[...l].reverse().map(e=>el('div',{className:'row'},el('span',{textContent:told(e)}),el('span',{},e.state==='refused'?'refusé : '+e.message+' ':e.state==='taken'?'en cours':'',e.state==='taken'?null:el('button',{className:'btn',textContent:e.state==='refused'?'OK':'Annuler',onclick:()=>act(async()=>{const r=await call(`api/edits/${e.id}/cancel`,{});take(r);if(!r.cancelled)throw Error('Trop tard : le PC l’a déjà reçue.')})})))));
  if(J.undo&&!l.some(e=>e.kind==='undo'))box.append(el('h2',{textContent:'Dernière modification appliquée'}),el('div',{className:'row'},el('span',{textContent:J.undo.label}),el('span',{},el('button',{className:'btn',textContent:'Annuler',onclick:()=>act(()=>edit({kind:'undo',...J.undo}))}))));
@@ -147,6 +149,7 @@ const views={
   main.append(pending())},
  'Dates'(){const y=groupBy(P.filter(p=>p.sure),p=>date(p.t).getFullYear());main.replaceChildren(...[...y].reverse().flatMap(([n,ps])=>[el('h2',{textContent:`${n} · ${plural(ps.length,'photo')}`}),covers([...groupBy(ps,p=>date(p.t).toLocaleDateString('fr-FR',{month:'long',year:'numeric'}))].reverse(),views.Dates)]));const u=P.filter(p=>!p.sure);if(u.length)main.append(el('h2',{textContent:'Sans date sûre'}),covers([['À situer',u]],views.Dates))},
  'Albums'(){main.replaceChildren(covers([...groupBy(P.filter(p=>p.album),p=>p.album)].sort((a,b)=>a[0].localeCompare(b[0],'fr',{numeric:true})),views.Albums,albumName))},
+ 'Suggestions'(){suggestions()},
  'Lieux'(){main.replaceChildren(covers([...groupBy(P.filter(p=>p.place),p=>p.place)].sort((a,b)=>b[1].length-a[1].length),views.Lieux))},
  'Ajouter'(){const pick=el('input',{type:'file',multiple:true,accept:'image/*,video/*,.heic'}),album=el('input',{placeholder:'Album (facultatif)',ariaLabel:'Album',maxLength:80}),zone=el('label',{className:'drop'},pick,el('b',{textContent:'Glisse tes photos et vidéos ici'}),el('br'),'ou touche pour les choisir'),box=el('div',{id:'state'});
   const add=fs=>{for(const f of fs){const line=el('div',{className:'row'},el('span',{textContent:f.name}),el('span',{textContent:'en attente'}));log.prepend(line);queue.push([f,album.value,line])}drain()};
@@ -165,7 +168,7 @@ function status(){const box=$('state');if(!box)return;const c=(cls,title,text)=>
   ...(S.waiting.length?[el('h2',{textContent:'En attente'}),...S.waiting.map(w=>el('div',{className:'row'},el('span',{textContent:w.path}),el('span',{textContent:[w.on_nas?'NAS ✓':'attend le NAS',w.sorted?'triée ✓':'attend le tri'].join(' · ')})))]:[]),
   el('details',{},el('summary',{className:'dim',textContent:'Clé d’accès au NAS'}),el('button',{className:'btn',textContent:'Afficher la clé publique',async onclick(){try{const t=el('textarea',{readOnly:true,ariaLabel:'Clé publique'});t.value=(await call('api/nas-key',{})).key;this.replaceWith(t)}catch(e){this.after(' '+e.message)}}})))}
 let sortedAt;async function refresh(){try{const was=JSON.stringify(S.edits||[]);if(sending)return;const next=await(await fetch('api/state')).json();if(sending)return;S=next;
- if(S.sorted_at!==sortedAt){const first=sortedAt===undefined;sortedAt=S.sorted_at;if(!first)await loadLibrary()}if(JSON.stringify(S.edits)!==was){build();if($('todo'))views['À trier']()}}catch{return}if(tab==='Ajouter'&&!document.querySelector('#state textarea'))status()}
+ if(S.sorted_at!==sortedAt){const first=sortedAt===undefined;sortedAt=S.sorted_at;if(!first)await loadLibrary()}if(JSON.stringify(S.edits)!==was){build();if($('todo'))views['À trier']()}storyRefresh()}catch{return}if(tab==='Ajouter'&&!document.querySelector('#state textarea'))status()}
 (async()=>{try{await loadLibrary()}catch(e){main.textContent='Photothèque indisponible : '+e.message;return}
 for(const n in views)$('tabs').append(el('button',{textContent:n,role:'tab',onclick(){tab=n;for(const b of $('tabs').children)b.ariaSelected=b===this;this.scrollIntoView({inline:'nearest',block:'nearest'});views[n]();if(!main.textContent)main.append(note('Rien ici pour l’instant : cet onglet se remplit avec le tri du PC.'));scrollTo(0,0)}}));await refresh();$('tabs').children[P.length?0:Object.keys(views).indexOf('Ajouter')].click();setInterval(()=>{if(!document.hidden)refresh()},15000)})();
 </script>

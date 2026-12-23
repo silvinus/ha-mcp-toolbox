@@ -249,6 +249,43 @@ async def main():
         await sort()
         check("tri renvoyé si le Pi l'a perdu", len((await library())["photos"]) == len(lib["photos"]))
 
+        print("--- Albums proposés")
+        on_nas = {p[0] for p in (await library())["photos"]}
+        with closing(sqlite3.connect(work / "photos.db")) as pc, pc:
+            every = [r[0] for r in pc.execute("SELECT DISTINCT sha1 FROM photos WHERE hidden=0 AND bin<>1 AND taken_at IS NOT NULL AND path NOT LIKE '%.mp4' AND (keep=1 OR IFNULL(reason,'')<>'empty') ORDER BY sha1") if r[0] in on_nas]
+            pc.execute("INSERT INTO stories(id, key, title, first, last, cover) VALUES(1, 'trip:test', 'Voyage', '2020-01-01', '2020-01-02', ?)", (every[0],))
+            pc.executemany("INSERT INTO story_photos(story_id, sha1, chosen, score) VALUES(1,?,?,.5)", [(s, int(n < 3)) for n, s in enumerate(every)])
+        await sort()
+
+        async def story():
+            lib = await library()
+            found = next((s for s in lib["stories"] if s["key"] == "trip:test"), None)
+            return found and {**found, "sha1": {lib["photos"][p[0]][0] for p in found["photos"]}, "texts": {lib["photos"][p[0]][0]: p[1] for p in found["photos"] if p[2]}}
+
+        first = await story()
+        check("album visible dans l'app", first and first["title"] == "Voyage" and first["sha1"] == set(every[:3]), first)
+        async with http.get(PAGE + "/api/others", params={"story": "trip:test", "photo": every[0]}) as r:
+            near = await r.json()
+        check("remplacements proposés", near and {n[0] for n in near} <= set(every[3:]) and all(n[1] for n in near), near)
+        for bad in ({"op": "resize", "count": 0}, {"op": "resize", "count": True}, {"op": "resize", "count": "5"}, {"op": "add", "photos": []}, {"op": "add", "photos": ["x"]},
+                    {"op": "state", "text": "x"}, {"op": "title", "text": " "}, {"op": "drop"}, {"op": "replace", "old": every[0]}):
+            check(f"changement d'album invalide refusé ({bad['op']})", (await post("/api/edits", {"kind": "story", "story": "trip:test", **bad}))[0] == 400)
+        for body in ({"op": "title", "text": "Mon voyage"}, {"op": "caption", "photo": every[1], "text": "Au loch"}, {"op": "replace", "old": every[0], "new": every[3]},
+                     {"op": "add", "photos": [every[4]]}, {"op": "remove", "photo": every[2]}, {"op": "state", "text": "kept"}):
+            check(f"changement d'album accepté ({body['op']})", (await post("/api/edits", {"kind": "story", "story": "trip:test", **body}))[0] == 200)
+        await post("/api/edits", {"kind": "story", "story": "perdu", "op": "title", "text": "x"})
+        await sort()
+        now = await story()
+        check("changements appliqués par le PC", now["title"] == "Mon voyage" and now["state"] == "kept" and now["sha1"] == {every[1], every[3], every[4]} and now["texts"] == {every[1]: "Au loch"}, now)
+        check("album inconnu signalé", [e["message"] for e in app.edits.list() if e["kind"] == "story"] == ["Cet album n'existe plus."], app.edits.list())
+        await post("/api/edits", {"kind": "story", "story": "trip:test", "op": "resize", "count": 1})
+        await sort()
+        check("nombre réduit : les choix de l'utilisateur restent", (await story())["sha1"] == {every[1], every[3], every[4]})
+        async with http.get(PAGE + "/stories.js") as r:
+            check("script de la page servi", r.status == 200 and "javascript" in r.content_type)
+        async with http.get(PAGE + "/stories.py") as r:
+            check("autre fichier non servi", r.status == 404)
+
         print("--- Sécurité")
         async with http.get(LAN + "/agent/todo") as r:
             check("agent sans jeton refusé", r.status == 401)

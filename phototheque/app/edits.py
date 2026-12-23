@@ -32,6 +32,32 @@ def _ref(ref):
     return ref
 
 
+def _story(request):
+    """A change to a suggested album."""
+    op, body = request["op"], {"story": str(request["story"])[:500], "op": request["op"]}
+    if op == "replace":
+        return {**body, "old": _photo(request["old"]), "new": _photo(request["new"])}
+    if op in ("remove", "cover"):
+        return {**body, "photo": _photo(request["photo"])}
+    if op == "add":
+        photos = list(dict.fromkeys(_photo(s) for s in request["photos"]))
+        if not 1 <= len(photos) <= 500:
+            raise ValueError("photos")
+        return {**body, "photos": photos}
+    if op == "resize":
+        count = request["count"]
+        if type(count) is not int or not 1 <= count <= 1000:
+            raise ValueError("count")
+        return {**body, "count": count}
+    if op == "title":
+        return {**body, "text": _name(request["text"], 80)}
+    if op == "caption":  # an empty text goes back to the automatic one
+        return {**body, "photo": _photo(request["photo"]), "text": " ".join(str(request["text"]).split())[:160]}
+    if op == "state" and request["text"] in ("proposed", "kept", "refused"):
+        return {**body, "text": request["text"]}
+    raise ValueError("op")
+
+
 def checked(request):
     """(kind, body) of a request of the page, with nothing unexpected inside."""
     kind = request["kind"]
@@ -52,6 +78,8 @@ def checked(request):
         return kind, {"photos": photos}
     if kind == "album":
         return kind, {"album": str(request["album"])[:500], "name": _name(request["name"], 80)}
+    if kind == "story":
+        return kind, _story(request)
     if kind == "undo":
         return kind, {"edit": int(request["edit"]), "label": str(request["label"])[:200]}
     raise ValueError("kind")

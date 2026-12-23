@@ -1,5 +1,11 @@
 # Journal
 
+## 0.3.0
+
+- Onglet « Suggestions » : des albums préparés par le PC avec les meilleures photos d'un voyage, d'une journée ou d'une personne.
+- Diaporama avec fondus, titres par journée et textes que tu peux changer.
+- Remplacer, retirer ou ajouter des photos, et choisir leur nombre. Ce que tu as modifié n'est jamais défait par le PC.
+
 ## 0.2.0
 
 - Onglet « À trier » : dire si une personne est sur une photo, avec de gros boutons, et garder les photos presque noires.
