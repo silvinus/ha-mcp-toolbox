@@ -218,6 +218,8 @@ class App:
         if file.exists():
             with closing(sqlite3.connect(f"file:{file.as_posix()}?mode=ro", uri=True)) as db:
                 row = db.execute("SELECT path, bytes FROM photos WHERE sha1=?", (sha1,)).fetchone()
+                if not row and db.execute("SELECT 1 FROM sqlite_master WHERE name='bin'").fetchone():
+                    row = db.execute("SELECT path, bytes FROM bin WHERE sha1=?", (sha1,)).fetchone()
             if row:
                 return (*row, 0)
         raise web.HTTPNotFound(text="Photo inconnue.")
