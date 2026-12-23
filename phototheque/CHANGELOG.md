@@ -1,5 +1,10 @@
 # Journal
 
+## 0.4.0
+
+- « À trier » : rubrique « Sans intérêt ? » avec les captures d'écran, blagues, images reçues, étiquettes et papiers, par groupe.
+- Mettre à la corbeille une image, une sélection ou tout un groupe. Rien n'est effacé du NAS, et la corbeille permet de reprendre.
+
 ## 0.3.2
 
 - Diaporama : les vidéos suivantes sont préparées d'avance, pour attendre moins longtemps.

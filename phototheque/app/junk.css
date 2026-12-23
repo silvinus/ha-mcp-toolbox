@@ -1,0 +1,2 @@
+.pickbar{position:sticky;top:var(--head,54px);z-index:1;background:var(--bg);padding:8px 0;margin:0}
+.cell{position:relative}.cell .tile{width:100%;display:block}.cell .zoom{position:absolute;left:4px;bottom:4px;min-width:40px;height:40px;border:0;border-radius:8px;background:#000a;color:#fff;font-size:18px;cursor:pointer}

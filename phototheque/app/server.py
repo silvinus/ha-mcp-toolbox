@@ -173,7 +173,7 @@ class App:
     def build_library(self):
         """Compact description of the sorted photos, compressed once and served as is."""
         file = ROOT / "snapshot.db"
-        photos, people, index, check, dark, undo, stories = [], [], {}, [], [], None, []
+        photos, people, index, check, dark, undo, stories, junk, thrown = [], [], {}, [], [], None, [], {}, []
         if file.exists():
             missing = self.store.missing()
             with closing(sqlite3.connect(f"file:{file.as_posix()}?mode=ro", uri=True)) as db:
@@ -198,8 +198,15 @@ class App:
                         chosen = [[index[r[0]], *r[1:]] for r in db.execute("SELECT sha1, caption, own, x, y FROM story_photos WHERE story=? ORDER BY n", (ident,)) if r[0] in index]
                         if chosen:
                             stories.append({"key": key, "title": title, "first": first, "last": last, "cover": index.get(cover, chosen[0][0]), "state": state, "total": total, "photos": chosen})
+                if db.execute("SELECT 1 FROM sqlite_master WHERE name='junk'").fetchone():
+                    for sha1, kind in db.execute("SELECT sha1, kind FROM junk"):
+                        if sha1 in index:
+                            junk.setdefault(kind, []).append(index[sha1])
+                    for of_kind in junk.values():
+                        of_kind.sort()
+                    thrown = [[r[0], r[1], r[2]] for r in db.execute("SELECT sha1, taken_at, path FROM bin ORDER BY taken_at, path") if r[0] not in index]
                 undo = next(({"edit": r[0], "label": r[1]} for r in db.execute("SELECT id, label FROM last_edit")), None)
-        raw = json.dumps({"photos": photos, "people": people, "check": check, "dark": dark, "undo": undo, "stories": stories}, ensure_ascii=False).encode()
+        raw = json.dumps({"photos": photos, "people": people, "check": check, "dark": dark, "undo": undo, "stories": stories, "junk": junk, "bin": thrown}, ensure_ascii=False).encode()
         self.library, self.library_tag = gzip.compress(raw, 5), f'"{hashlib.sha1(raw).hexdigest()}"'
 
     def path_of(self, sha1):
@@ -625,7 +632,7 @@ class App:
         app = web.Application(middlewares=[self.ingress_only])
         sha1 = r"{sha1:[0-9a-f]{40}}"
         app.add_routes([
-            web.get("/", self.index), web.get("/{file:stories\\.(?:js|css)}", self.script), web.get("/api/others", self.api_others), web.get("/api/state", self.api_state), web.get("/api/library", self.api_library),
+            web.get("/", self.index), web.get("/{file:(?:stories|junk)\\.(?:js|css)}", self.script), web.get("/api/others", self.api_others), web.get("/api/state", self.api_state), web.get("/api/library", self.api_library),
             web.get("/{kind:thumb|view}/" + sha1, self.image), web.get(r"/face/{id:\d+}", self.face),
             web.get("/api/original/" + sha1, self.api_original),
             web.post("/api/edits", self.edit), web.post("/api/edits/{id:[0-9a-f]{24}}/cancel", self.edit_cancel),

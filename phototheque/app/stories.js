@@ -14,7 +14,7 @@ const waitText=()=>S.pc?'Enregistré, le PC l’applique…':'Enregistré. Le PC
 
 function buildStories(){
  const of=new Map(P.map(p=>[p.s,p]));
- T=(J.stories||[]).map(t=>({...t,byYear:t.key.startsWith('person:'),theme:t.key.startsWith('theme:'),cover:P[t.cover],photos:t.photos.map(([i,caption,own,x,y])=>({p:P[i],caption,own,x,y}))}));
+ T=(J.stories||[]).map(t=>({...t,byYear:t.key.startsWith('person:'),theme:t.key.startsWith('theme:'),cover:A[t.cover],photos:t.photos.map(([i,caption,own,x,y])=>({p:A[i],caption,own,x,y})).filter(x=>of.has(x.p.s))}));
  for(const e of S.edits||[]){if(e.kind!=='story'||e.state==='refused')continue;const t=T.find(t=>t.key===e.story);if(!t)continue;
   const has=s=>t.photos.some(x=>x.p.s===s),put=s=>{const p=of.get(s);if(p&&!has(s))t.photos.push({p,caption:'',own:0,x:.5,y:.5})},drop=s=>{t.photos=t.photos.filter(x=>x.p.s!==s)};
   if(e.op==='replace'){put(e.new);drop(e.old);if(t.cover.s===e.old&&of.has(e.new))t.cover=of.get(e.new)}

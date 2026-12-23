@@ -71,7 +71,7 @@ def checked(request):
         if not 1 <= len(answers) <= MAX_PHOTOS or any(not isinstance(v, bool) for v in answers.values()):
             raise ValueError("answers")
         return kind, {"ref": _ref(request["ref"]), "answers": answers}
-    if kind == "keep":
+    if kind in ("keep", "throw", "restore"):
         photos = list(dict.fromkeys(_photo(s) for s in request["photos"]))
         if not 1 <= len(photos) <= MAX_PHOTOS:
             raise ValueError("photos")
