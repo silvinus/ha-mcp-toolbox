@@ -464,6 +464,29 @@ async def main():
             check("NAS toujours allumé signalé", False)
         except nas_module.NasError as error:
             check("NAS toujours allumé signalé", "toujours" in str(error), error)
+        async def ping(values=iter([64, 64, None, 99, 64, 98, 98])):
+            return next(values)
+        app.nas.ttl = ping  # one 99 alone is not enough, and a router on the way takes one off
+        await app.order("phototheque/nas/eteindre", "")
+        check("« pret » seulement après deux signaux de suite", said[-1][1] == "pret" and next(ping.__defaults__[0], "fini") == "fini", said)
+        marker = work / "lance"
+        tool.write_text(f'#!/bin/sh\ntouch "{unix(marker)}"\n', newline="\n")
+        async def silent():
+            return None
+
+        async def odd():
+            return 120
+        app.nas.ttl = silent
+        await app.order("phototheque/nas/eteindre", "")
+        await nap(1)
+        check("ping illisible : rien n'est arrêté", said[-1][1].startswith("echec : le NAS ne répond pas au ping") and not marker.exists(), said)
+        app.nas.ttl = odd
+        try:
+            await app.nas.off(limit=2)
+            check("autre valeur de ping : jamais « pret »", False)
+        except nas_module.NasError as error:
+            check("autre valeur de ping : jamais « pret »", "toujours" in str(error), error)
+        del app.nas.ttl
         asyncio.sleep, app.nas.command = nap, plain
         del app.publisher.reply
 

@@ -1,5 +1,9 @@
 # Journal
 
+## 0.8.5
+
+- Arrêt du NAS avec `dlink-park` : la réponse `pret` signale que ses disques sont libérés et que sa prise peut être coupée. Il redémarre alors tout seul quand le courant revient.
+
 ## 0.8.4
 
 - Arrêt propre du NAS depuis Home Assistant : publier sur `phototheque/nas/eteindre`, la réponse `eteint` arrive sur `phototheque/nas/arret` quand son courant peut être coupé. À autoriser sur le NAS (voir la documentation).

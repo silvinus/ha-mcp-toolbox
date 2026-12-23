@@ -207,8 +207,7 @@ class App:
             self.stopping = True
             log.info("Arrêt du NAS demandé")
             try:
-                await self.nas.off()
-                answer = "eteint"
+                answer = await self.nas.off()
             except Exception as error:
                 answer = f"echec : {error or type(error).__name__}"
             finally:

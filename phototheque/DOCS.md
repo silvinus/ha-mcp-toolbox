@@ -60,7 +60,13 @@ Avec cette clé, on peut seulement lister, lire, ajouter une photo et lire l'ét
 
 ### Éteindre le NAS (facultatif)
 
-Pour un NAS D-Link modifié avec fun_plug : copier `nas/dlink-off` sur le NAS, le rendre exécutable, vérifier avec `dlink-off --check`, puis écrire `photos-gate /chemin/Photos --off=/chemin/dlink-off` dans `authorized_keys`. Publier ensuite sur `phototheque/nas/eteindre`. L'app répond sur `phototheque/nas/arret` : `eteint` quand le NAS a quitté le réseau depuis une dizaine de secondes, sinon `echec : …`. Ne couper le courant que sur `eteint`.
+Pour un NAS D-Link modifié avec fun_plug, avec l'option « redémarrage après panne de courant » activée et une prise connectée pour lui seul : copier `nas/dlink-park` sur le NAS, le rendre exécutable, vérifier avec `dlink-park --check`, puis écrire `photos-gate /chemin/Photos --off=/chemin/dlink-park` dans `authorized_keys`. Publier ensuite sur `phototheque/nas/eteindre`. L'app répond sur `phototheque/nas/arret` :
+
+- `pret` : disques libérés, couper la prise dans les minutes qui suivent. Le NAS redémarre quand elle est rallumée. Sans coupure sous 10 minutes, il s'éteint normalement.
+- `eteint` : il s'est éteint de lui-même. Seul son bouton le rallumera.
+- `echec : …` : ne pas toucher à la prise.
+
+`nas/dlink-off` fait l'arrêt normal, sans rallumage à distance. Les deux scripts sont écrits pour un DNS-320B : les partitions et la puce sont vérifiées, pas devinées.
 
 ## Entités
 

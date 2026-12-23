@@ -18,7 +18,7 @@ NAS = {"identifiers": [f"{PREFIX}_nas"], "name": "NAS", "manufacturer": "D-Link"
 GB = 1e9
 ORDERS = f"{PREFIX}/tv/souvenirs"  # the name of a screen: shows the memories of the day there
 COMMAND, ANSWER = f"{PREFIX}/tv/commande", f"{PREFIX}/tv/reponse"  # {"player", "text"}: what was said, and what is shown
-NAS_OFF, NAS_ANSWER = f"{PREFIX}/nas/eteindre", f"{PREFIX}/nas/arret"  # asks for a clean stop, and "eteint" or what went wrong
+NAS_OFF, NAS_ANSWER = f"{PREFIX}/nas/eteindre", f"{PREFIX}/nas/arret"  # asks for a clean stop, then "pret" (cut the power), "eteint" or what went wrong
 EVENTS = ["nouvelles", "copie", "tri", "trie", "probleme"]
 
 

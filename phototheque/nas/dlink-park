@@ -1,0 +1,70 @@
+#!/bin/sh
+# Stops a D-Link NAS exactly like the maker's shutdown.sh, except that the power stays on once the disk is proven released,
+# so that cutting the smart plug looks like a power failure to the standby chip.
+#   dlink-park --check   only looks, changes nothing
+#   dlink-park           parks the NAS
+# Ready to be cut = the NAS answers pings with TTL 99 instead of 64. Any doubt = normal power off, never TTL 99.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+system=/proc/1/root
+root=
+disks="sda2 sda4"
+
+fail() { echo "refused: $1"; exit 1; }
+
+# Everything needed is there, and the kernel does list both partitions: otherwise their absence would prove nothing later.
+check() {
+    for f in kill_running_process umount_dev.sh up_send_ctl; do chroot "$1" /bin/cat "/usr/sbin/$f" >/dev/null 2>&1 || fail "no $f"; done    # links that only make sense from inside
+    grep -q "^PROJECT_FEATURE_MCU_CHIP_WT693P=1" "$1/usr/local/modules/files/project_features" || fail "other chip"
+    for d in $disks; do
+        [ -d "$1/sys/fs/ext4/$d" ] || fail "$d not listed by the kernel"
+        [ -r "$1/sys/block/sda/$d/stat" ] || fail "no counters for $d"
+    done
+    [ -w "$1/proc/sys/net/ipv4/ip_default_ttl" ] || fail "no ttl setting"
+}
+
+# Sectors written to both partitions, then writes still in flight.
+written() {
+    total= busy=0
+    for d in $disks; do
+        read a b c e f g sectors h flight rest < "$root/sys/block/sda/$d/stat" || { busy=1; return; }
+        total="$total $sectors"; [ "$flight" = 0 ] || busy=1
+    done
+}
+
+# True only when the kernel has really let go of both partitions (a lazy umount leaves them listed here) and nothing is written for 10 s.
+released() {
+    for d in $disks; do [ -d "$root/sys/fs/ext4/$d" ] && return 1; done
+    written; before=$total; [ "$busy" = 0 ] || return 1
+    sleep 10    # leaves the disk time to empty its own cache
+    written; [ "$busy" = 0 ] && [ "$total" = "$before" ] || return 1
+    for d in $disks; do [ -d "$root/sys/fs/ext4/$d" ] && return 1; done
+    return 0
+}
+
+case "$#:$1" in
+    1:--check) check $system; echo ready ;;
+    0:)
+        check $system
+        mkdir $system/tmp/dlink-park.lock 2>/dev/null || fail "already running"
+        # This file is on the disk to be released: go on from a copy in memory, outside the Debian environment.
+        cp "$0" $system/tmp/dlink-park && cmp -s "$0" $system/tmp/dlink-park || { rmdir $system/tmp/dlink-park.lock; fail "no copy"; }
+        cd / && exec chroot $system /bin/sh /tmp/dlink-park inside </dev/null >/dev/null 2>&1 ;;
+    1:inside)
+        trap '' HUP PIPE
+        # --- same steps, same order as shutdown.sh
+        sleep 1
+        kill_running_process
+        rm $root/usr/local/upload
+        sync
+        umount_dev.sh all
+        umount $root/usr/local/config
+        sleep 1
+        # --- instead of its last line
+        if released; then
+            echo 99 > $root/proc/sys/net/ipv4/ip_default_ttl
+            echo 1 > $root/proc/sys/net/ipv4/route/flush
+            sleep 600    # nobody cut the plug: do not stay half stopped
+        fi
+        up_send_ctl DeviceShutdown 0 ;;
+    *) echo "usage: dlink-park [--check]" >&2; exit 2 ;;
+esac
