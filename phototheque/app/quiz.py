@@ -66,15 +66,25 @@ def questions(file, count=10, hidden=(), rng=None):
     people = growing(file, hidden)
     when = lambda r: f"{int(r[2][8:10])} {FULL[int(r[2][5:7]) - 1]} {r[2][:4]}"
 
+    def one_of(some, by):
+        """Each year or place has the same chance, then each day: one busy day must not fill the quiz."""
+        for of in (by, lambda r: r[2][:10]):
+            groups = {}
+            for r in some:
+                groups.setdefault(of(r), []).append(r)
+            some = groups[rng.choice(sorted(groups))]
+        return rng.choice(some)
+
     def of_year():
-        row = rng.choice(known)
+        row = one_of(known, lambda r: r[2][:4])
         right = int(row[2][:4])
         near = sorted((y for y in years if y != right), key=lambda y: (abs(y - right), y))[:6]
         options = sorted([right, *rng.sample(near, 3)])
         return {"sha1": row[0], "text": "En quelle année ?", "options": [str(o) for o in options], "answer": options.index(right), "more": f"{when(row)}{' · ' + row[3] if row[3] else ''}"}
 
     def of_place():
-        row = rng.choice([r for r in rows if r[3] in places])
+        there = [r for r in rows if r[3] in places]
+        row = one_of([r for r in there if r[0] in shown] or there, lambda r: r[3])
         options, answer = _with_others(rng, row[3], [p for p in places if p != row[3]])
         return {"sha1": row[0], "text": "C’était où ?", "options": options, "answer": answer, "more": when(row)}
 
@@ -95,11 +105,12 @@ def questions(file, count=10, hidden=(), rng=None):
 
     kinds = [of_year] * (len(years) >= 4) * 4 + [of_place] * (len(places) >= 4) * 3 + [of_person] * (len(names) >= 4 and any(g["name"] in names for g in people)) * 3
     kinds += [of_age] * any(y["age"] is not None and y["age"] >= 1 for g in people for y in g["years"])
+    day = {r[0]: r[2][:10] for r in rows}
     found, used = [], set()
     for _ in range(count * 20 if kinds and rows else 0):
         one = rng.choice(kinds)()
-        if one["sha1"] not in used:
-            used.add(one["sha1"])
+        if one["sha1"] not in used and day.get(one["sha1"]) not in used:
+            used.update((one["sha1"], day.get(one["sha1"], one["sha1"])))
             found.append({"face": None, **one})
             if len(found) == count:
                 break

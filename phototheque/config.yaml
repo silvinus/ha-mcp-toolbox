@@ -1,5 +1,5 @@
 name: Photothèque
-version: "0.8.0"
+version: "0.8.1"
 slug: phototheque
 description: Dépôt de photos, synchro avec le NAS, tri par le PC et diaporama sur la TV
 url: https://github.com/silvinus/ha-mcp-toolbox

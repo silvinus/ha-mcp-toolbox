@@ -73,10 +73,14 @@ async def main():
 
     print("--- Quiz")
     file = root / "snapshot.db"
-    good, kinds = True, set()
+    good, varied, kinds = True, True, set()
+    with closing(sqlite3.connect(file)) as db:
+        taken = dict(db.execute("SELECT sha1, substr(taken_at, 1, 10) FROM photos"))
     for seed in range(60):
         l = quiz.questions(file, 10, {h(3)}, random.Random(seed))
         good &= len(l) == 10 and len({q["sha1"] for q in l}) == 10
+        days = [taken[q["sha1"]] for q in l]
+        varied &= len(set(days)) == len(days)
         for q in l:
             kinds.add(q["text"].split()[0] + q["text"].split()[1])
             good &= len(q["options"]) == len(set(q["options"])) == 4 and 0 <= q["answer"] < 4 and q["sha1"] not in (h(3), h(9), h(151))
@@ -87,6 +91,7 @@ async def main():
             if q["text"].startswith("Quel âge"):
                 good &= right == f"{int(q['more'][-4:]) - 2014} ans"
     check("questions : quatre réponses différentes, la bonne est juste", good)
+    check("questions : jamais deux fois le même jour", varied)
     check("questions : les quatre sortes", len(kinds) == 4, kinds)
     check("âges", [quiz.age_text("2014-03-05", d) for d in ("2014-03-06", "2014-07-05", "2016-03-04", "2016-03-05")] == ["naissance", "4 mois", "23 mois", "2 ans"])
 

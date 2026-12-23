@@ -1,5 +1,9 @@
 # Journal
 
+## 0.8.1
+
+- Quiz plus varié : jamais deux questions sur le même jour, et des photos avec quelqu’un de connu pour les lieux.
+
 ## 0.8.0
 
 - À la voix : publier une phrase sur `phototheque/tv/commande` lance la recherche, les souvenirs, les favoris, un film ou le quiz sur la TV. La réponse à dire revient sur `phototheque/tv/reponse`.
