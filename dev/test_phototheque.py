@@ -444,6 +444,29 @@ async def main():
         async with http.put(LAN + "/agent/vectors", data=b"abc") as r:
             check("description sans jeton refusée", r.status == 401)
 
+        print("--- Arrêt du NAS")
+        said, tool = [], work / "off.sh"
+        tool.write_text(f'#!/bin/sh\nsleep 1\nmv "{unix(NAS)}" "{unix(OFF)}"\n', newline="\n")
+        app.publisher.reply = lambda text, topic=None: said.append((topic, text))
+        nap, plain = asyncio.sleep, app.nas.command
+        asyncio.sleep = lambda s: nap(min(s, 0.5))
+        await app.order("phototheque/nas/eteindre", "")
+        check("arrêt refusé si la clé ne le permet pas", said == [("phototheque/nas/arret", "echec : refused")] and NAS.is_dir(), said)
+        app.nas.command = [*plain[:3], f"--off={unix(tool)}", plain[3]]
+        await app.order("phototheque/nas/eteindre", "")
+        check("arrêt : « eteint » seulement une fois le NAS parti", said[-1][1] == "eteint" and not NAS.is_dir() and OFF.is_dir(), said)
+        await app.order("phototheque/nas/eteindre", "")
+        check("arrêt d'un NAS déjà éteint", said[-1][1] == "eteint" and len(said) == 3, said)
+        power(True)
+        tool.write_text("#!/bin/sh\nexit 0\n", newline="\n")
+        try:
+            await app.nas.off(limit=3)
+            check("NAS toujours allumé signalé", False)
+        except nas_module.NasError as error:
+            check("NAS toujours allumé signalé", "toujours" in str(error), error)
+        asyncio.sleep, app.nas.command = nap, plain
+        del app.publisher.reply
+
         print("--- Souvenirs du jour")
         from datetime import date as day_of
         import memories

@@ -1,14 +1,17 @@
 #!/usr/bin/perl
 # Forced command of the photo app's SSH key: lists, reads and adds photos under one folder, and tells the state of the NAS.
 # It can never overwrite, rename or delete an existing file.
+# With --off=/path/program after the folder, it can also run that program, which turns the NAS off (see dlink-off).
 #   command="/path/photos-gate /path/to/Photos",no-pty,no-port-forwarding,... ssh-rsa AAAA...
 use strict;
 use warnings;
 use Digest::MD5;
 use Fcntl qw(O_WRONLY O_CREAT O_EXCL);
 use MIME::Base64 qw(decode_base64);
+use POSIX qw(setsid);
 
 my $root = $ARGV[0];
+my ($off) = map { m{^--off=(/.+)$} ? $1 : () } @ARGV[1 .. $#ARGV];
 die "bad root\n" unless defined $root && $root =~ m{^/.+} && -d $root;
 my ($action, @args) = split / /, ($ENV{SSH_ORIGINAL_COMMAND} || '');
 $action = '' unless defined $action;
@@ -98,5 +101,17 @@ elsif ($action eq 'status') {
     }
     my @fan = $slurp->('/mnt/root/tmp/tmp_var_userlog.log') =~ /Set Fan Speed To "(\w+)"/g;
     print "fan=$fan[-1]\n" if @fan;
+}
+elsif ($action eq 'off' && defined $off) {
+    die "not executable\n" unless -x $off;
+    # On its own: the connection ends long before the NAS does.
+    defined(my $child = fork) or die "cannot fork\n";
+    if (!$child) {
+        setsid();
+        open(STDIN, '<', '/dev/null'); open(STDOUT, '>', '/dev/null'); open(STDERR, '>', '/dev/null');
+        chdir '/';
+        exec $off or exit 1;
+    }
+    print "OK\n";
 }
 else { die "refused\n"; }

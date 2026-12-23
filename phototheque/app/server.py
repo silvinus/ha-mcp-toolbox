@@ -25,7 +25,7 @@ import memories
 from nas import Nas, NasError
 import quiz
 from search import Search, Unavailable, fold
-from sensors import COMMAND, EVENTS, Publisher
+from sensors import COMMAND, EVENTS, NAS_ANSWER, NAS_OFF, Publisher
 from store import MEDIA, VIDEOS, Store, clean_name
 
 log = logging.getLogger("phototheque")
@@ -72,7 +72,7 @@ class App:
         self.report_file = ROOT / "agent-report.json"
         self.agent = json.loads(self.report_file.read_text(encoding="utf-8")) if self.report_file.exists() else None
         self.listed_ok = False  # a listing succeeded since the NAS came on
-        self.wake = asyncio.Event()
+        self.wake, self.stopping = asyncio.Event(), False
         self.library, self.library_tag = None, None
         self.memory, self.memory_key = None, None
         self.search = Search(ROOT)
@@ -200,6 +200,22 @@ class App:
             log.info("Demande vocale : %s", answer)
             await asyncio.sleep(0.3)  # Home Assistant starts to listen just after it asked
             self.publisher.reply(answer)
+            return
+        if topic == NAS_OFF:
+            if self.stopping:
+                return  # the first request will answer
+            self.stopping = True
+            log.info("Arrêt du NAS demandé")
+            try:
+                await self.nas.off()
+                answer = "eteint"
+            except Exception as error:
+                answer = f"echec : {error or type(error).__name__}"
+            finally:
+                self.stopping = False
+            log.info("Arrêt du NAS : %s", answer)
+            self.wake.set()
+            self.publisher.reply(answer, NAS_ANSWER)
             return
         found = self.memories_of_today()
         if not found:

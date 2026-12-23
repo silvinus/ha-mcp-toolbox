@@ -1,5 +1,9 @@
 # Journal
 
+## 0.8.4
+
+- Arrêt propre du NAS depuis Home Assistant : publier sur `phototheque/nas/eteindre`, la réponse `eteint` arrive sur `phototheque/nas/arret` quand son courant peut être coupé. À autoriser sur le NAS (voir la documentation).
+
 ## 0.8.3
 
 - Onglet « Souvenirs » plus clair : la date en titre avec des flèches pour changer de jour, une carte par année (prénoms, lieu, nombre de photos), puis les 3 jours avant et après.

@@ -1,0 +1,11 @@
+#!/bin/sh
+# Turns a D-Link NAS off with the maker's own shutdown.sh, for photos-gate --off=/path/dlink-off.
+# That script lives outside the Debian environment that answers SSH, hence chroot into init's root.
+# With --check, only looks for the file: nothing is run.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+system=/proc/1/root script=/usr/sbin/shutdown.sh
+case "$#:$1" in
+    0:) exec chroot $system $script ;;
+    1:--check) chroot $system /bin/ls $script >/dev/null 2>&1 && echo ready || { echo "missing: $script"; exit 1; } ;;
+    *) echo "usage: dlink-off [--check]" >&2; exit 2 ;;
+esac

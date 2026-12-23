@@ -18,6 +18,7 @@ NAS = {"identifiers": [f"{PREFIX}_nas"], "name": "NAS", "manufacturer": "D-Link"
 GB = 1e9
 ORDERS = f"{PREFIX}/tv/souvenirs"  # the name of a screen: shows the memories of the day there
 COMMAND, ANSWER = f"{PREFIX}/tv/commande", f"{PREFIX}/tv/reponse"  # {"player", "text"}: what was said, and what is shown
+NAS_OFF, NAS_ANSWER = f"{PREFIX}/nas/eteindre", f"{PREFIX}/nas/arret"  # asks for a clean stop, and "eteint" or what went wrong
 EVENTS = ["nouvelles", "copie", "tri", "trie", "probleme"]
 
 
@@ -134,7 +135,7 @@ class Publisher:
         def connected(c, *_):
             self.announced = False  # the broker may have lost everything
             c.publish(f"{PREFIX}/status", "online", retain=True)
-            c.subscribe([(ORDERS, 0), (COMMAND, 0)])
+            c.subscribe([(ORDERS, 0), (COMMAND, 0), (NAS_OFF, 0)])
 
         def received(_, __, message):  # in the thread of the MQTT library
             if self.order and not message.retain:
@@ -189,9 +190,9 @@ class Publisher:
         self.client.publish(f"{PREFIX}/agent_evenement/state", json.dumps(
             {"event_type": event["kind"], "titre": event["title"], "message": event["message"]}, ensure_ascii=False), qos=1)
 
-    def reply(self, text):
+    def reply(self, text, topic=ANSWER):
         if self.client:
-            self.client.publish(ANSWER, text)
+            self.client.publish(topic, text)
 
     def close(self):
         if self.client:

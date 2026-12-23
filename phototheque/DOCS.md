@@ -58,6 +58,10 @@ command="/chemin/photos-gate /chemin/Photos",no-pty,no-port-forwarding,no-X11-fo
 
 Avec cette clé, on peut seulement lister, lire, ajouter une photo et lire l'état du NAS.
 
+### Éteindre le NAS (facultatif)
+
+Pour un NAS D-Link modifié avec fun_plug : copier `nas/dlink-off` sur le NAS, le rendre exécutable, vérifier avec `dlink-off --check`, puis écrire `photos-gate /chemin/Photos --off=/chemin/dlink-off` dans `authorized_keys`. Publier ensuite sur `phototheque/nas/eteindre`. L'app répond sur `phototheque/nas/arret` : `eteint` quand le NAS a quitté le réseau depuis une dizaine de secondes, sinon `echec : …`. Ne couper le courant que sur `eteint`.
+
 ## Entités
 
 Deux appareils créés par MQTT : **Photothèque** (synchronisation, photos en attente, agent de tri, son avancement et son journal) et **NAS** (disponibilité, espace, santé et température du disque, charge, mémoire, ventilateur).

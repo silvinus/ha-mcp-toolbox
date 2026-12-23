@@ -109,6 +109,29 @@ class Nas:
         result["fan"] = {"STOP": "Arrêté", "LOW": "Lent", "HIGH": "Rapide"}.get(result.get("fan"), result.get("fan"))
         return result
 
+    async def off(self, every=3, limit=240):
+        """Turns the NAS off, and returns only once it has left the network: its power may then be cut."""
+        missed, asked, end = 0, False, time.time() + limit
+        while time.time() < end:
+            if await self.reachable():
+                missed = 0
+                if not asked:
+                    process = await self._start(["off"])
+                    try:
+                        out, err = await asyncio.wait_for(process.communicate(), 30)
+                    except BaseException:
+                        await self._stop(process)
+                        raise
+                    if process.returncode or out.strip() != b"OK":
+                        raise NasError(err.decode(errors="replace").strip()[-200:] or "arrêt refusé")
+                    asked = True
+            else:
+                missed += 1
+                if missed >= 4:  # once could be a hiccup of the network
+                    return
+            await asyncio.sleep(every)
+        raise NasError("le NAS est toujours allumé")
+
     async def get(self, path):
         """Yields the content of a file; raises if the transfer did not end normally."""
         process = await self._start(["get", self._name(path)])
