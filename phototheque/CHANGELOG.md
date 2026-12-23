@@ -1,5 +1,10 @@
 # Journal
 
+## 0.5.0
+
+- L'agent de tri raconte ce qu'il fait : nouvelles photos, copie, tri, problèmes. L'app en fait des capteurs, un journal et un événement Home Assistant.
+- Les photos copiées par l'agent sont triées tout de suite, sans attendre la prochaine lecture du NAS.
+
 ## 0.4.1
 
 - Les captures d'écran où l'on voit quelqu'un ont leur propre groupe.

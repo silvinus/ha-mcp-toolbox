@@ -52,7 +52,7 @@ async def main():
     app = server.App({"pc_token": TOKEN, "drop_folder": "Nouvelles photos", "lan_url": LAN}, nas_module.Nas("", "", work / "data", gate))
     settings = work / "agent.json"
     settings.write_text(json.dumps({"url": LAN, "token": TOKEN, "root": str(work / "pc")}))
-    env = {**os.environ, "PHOTOS_DB": str(work / "photos.db"), "PHOTOS_THUMBS": str(work / "thumbs"), "AGENT_SETTINGS": str(settings)}
+    env = {**os.environ, "PHOTOS_DB": str(work / "photos.db"), "PHOTOS_THUMBS": str(work / "thumbs"), "AGENT_SETTINGS": str(settings), "AGENT_JOURNAL": str(work / "journal.json")}
 
     async def sort():
         p = await asyncio.create_subprocess_exec(str(agent_python), "-X", "utf8", str(agent), "--once", env=env,
@@ -351,6 +351,47 @@ async def main():
         value = {e[2]: e[4] for e in entities(app.state(), {"smart_health": "PASSED", "smart_5": 3})}
         check("secteurs abîmés = problème signalé", value["nas_disque"] == "ON")
         entities(app.state(), {})
+
+        print("--- Suivi de l'agent")
+        kinds = [e["kind"] for e in app.agent["events"]]
+        check("le vrai agent a raconté son tri", "tri" in kinds and "trie" in kinds, app.agent)
+        import time
+        sent = []
+
+        class Broker:
+            is_connected = staticmethod(lambda: True)
+            publish = staticmethod(lambda topic, body, **k: sent.append((topic, body, k)))
+        app.publisher.client = Broker
+        app.news.clear()
+
+        async def report(events, busy=False, **more):
+            sent.clear()
+            async with http.post(LAN + "/agent/report", headers={"Authorization": f"Bearer {TOKEN}"}, json={
+                    "events": events, "problems": [], "cloud": {"busy": busy, "done": 3, "total": 4, "checked": time.time(), "failed": 0}, **more}) as r:
+                return r.status, [json.loads(b) for t, b, _ in sent if t == "phototheque/agent_evenement/state"], dict((t, b) for t, b, _ in sent)
+        now = int(time.time() * 1000) + 10000
+        one = {"id": now, "kind": "nouvelles", "title": "Nouvelles photos", "message": "3 photos"}
+        status_code, fired, topics = await report([one], True)
+        check("nouvelle étape = un événement", status_code == 200 and [f["event_type"] for f in fired] == ["nouvelles"] and fired[0]["message"] == "3 photos", fired)
+        check("événement non gardé par le serveur MQTT", not any(k.get("retain") for t, _, k in sent if t == "phototheque/agent_evenement/state"))
+        check("avancement de la copie", topics["phototheque/onedrive_progression/state"] == "75" and topics["phototheque/onedrive/state"] == "Copie : 3/4", topics)
+        check("journal en attribut", json.loads(topics["phototheque/agent_journal/attributes"])["journal"][0]["titre"] == "Nouvelles photos")
+        config = json.loads(topics["homeassistant/event/phototheque/agent_evenement/config"])
+        check("événement déclaré à Home Assistant", "copie" in config["event_types"] and config["state_topic"] == "phototheque/agent_evenement/state")
+        check("même journal renvoyé = silence", not (await report([one]))[1])
+        old = {**one, "id": now - 20 * 3600 * 1000}
+        app.agent["events"] = []
+        check("vieille nouvelle = silence", not (await report([old]))[1])
+        app.listed_ok = True
+        await report([one], relist=True)
+        check("copie finie = NAS relu tout de suite", app.listed_ok is False)
+        check("genre inconnu refusé", (await report([{**one, "kind": "x"}]))[0] == 400)
+        app.pc_job = "Tri : 50/200"
+        value = {e[2]: e[4] for e in entities(app.state(), {})}
+        check("avancement du tri", value["agent_progression"] == 25, value)
+        app.pc_seen = 0
+        value = {e[2]: e[4] for e in entities(app.state(), {})}
+        check("PC éteint : rien en cours", value["agent_progression"] is None and value["onedrive"] == "PC éteint", value)
     print("échecs :", failures)
     sys.exit(bool(failures))
 

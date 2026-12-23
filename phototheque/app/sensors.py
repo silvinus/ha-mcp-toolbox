@@ -2,6 +2,7 @@
 import asyncio
 import json
 import logging
+import re
 import time
 from datetime import datetime, timezone
 
@@ -15,6 +16,7 @@ PREFIX = "phototheque"
 LIBRARY = {"identifiers": [PREFIX], "name": "Photothèque", "manufacturer": "silvinus", "model": "Home Assistant app"}
 NAS = {"identifiers": [f"{PREFIX}_nas"], "name": "NAS", "manufacturer": "D-Link", "via_device": PREFIX}
 GB = 1e9
+EVENTS = ["nouvelles", "copie", "tri", "trie", "probleme"]
 
 
 def _time(seconds):
@@ -23,6 +25,31 @@ def _time(seconds):
 
 def _share(part, total):
     return round(100 * part / total, 1) if total else None
+
+
+def _percent(done, total):
+    return round(100 * done / total) if total else None
+
+
+def _agent(state):
+    """What the sorting PC says of its work, for the dashboard."""
+    on, report = state["pc"], state.get("agent") or {}
+    cloud, events = report.get("cloud", {}), report.get("events", [])
+    busy = on and cloud.get("busy")
+    step = re.search(r"(\d+)/(\d+)", state["pc_job"] or "") if on else None
+    copy = "PC éteint" if not on else f"Copie : {cloud.get('done', 0)}/{cloud.get('total', 0)}" if busy else "À jour" if cloud.get("checked") else "Jamais lu"
+    if on and not busy and cloud.get("failed"):
+        copy = f"{cloud['failed']} à revoir"
+    diary = [{"le": _time(e["id"] / 1000), "type": e["kind"], "titre": e["title"], "message": e["message"]} for e in reversed(events[-15:])]
+    return [
+        (LIBRARY, "sensor", "agent_progression", "Avancement du tri", step and _percent(int(step[1]), int(step[2])), {"unit": "%", "icon": "mdi:progress-clock"}),
+        (LIBRARY, "sensor", "onedrive", "Copie de OneDrive", copy, {"icon": "mdi:cloud-sync"}),
+        (LIBRARY, "sensor", "onedrive_progression", "Avancement de la copie", _percent(cloud.get("done", 0), cloud.get("total", 0)) if busy else None, {"unit": "%", "icon": "mdi:progress-download"}),
+        (LIBRARY, "sensor", "onedrive_vu", "OneDrive lu le", _time(cloud.get("checked")), {"device_class": "timestamp"}),
+        (LIBRARY, "sensor", "agent_journal", "Journal de l'agent", events[-1]["title"] if events else "Vide",
+         {"icon": "mdi:notebook-outline", "attributes": {"journal": diary, "problemes": report.get("problems", [])}}),
+        (LIBRARY, "event", "agent_evenement", "Événement de l'agent", None, {"event_types": EVENTS, "icon": "mdi:bell-outline"}),
+    ]
 
 
 def entities(state, nas):
@@ -46,6 +73,7 @@ def entities(state, nas):
         (LIBRARY, "sensor", "total", "Photos et vidéos", state["total"], {"unit": "photos", "icon": "mdi:image-multiple"}),
         (LIBRARY, "binary_sensor", "agent", "Agent de tri", "ON" if state["pc"] else "OFF", {"device_class": "connectivity"}),
         (LIBRARY, "sensor", "agent_tache", "Tâche de l'agent", (state["pc_job"] or "Au repos") if state["pc"] else "PC éteint", {"icon": "mdi:cog-sync"}),
+        *_agent(state),
         (LIBRARY, "sensor", "agent_vu", "Agent vu le", _time(state["pc_seen"]), {"device_class": "timestamp"}),
         (LIBRARY, "sensor", "dernier_tri", "Dernier tri", _time(state["sorted_at"]), {"device_class": "timestamp"}),
         (LIBRARY, "sensor", "derniere_liste", "Dernière lecture du NAS", _time(state["listed_at"]), {"device_class": "timestamp"}),
@@ -109,8 +137,9 @@ class Publisher:
         send(f"{PREFIX}/nas/status", "online" if state["nas"] else "offline", retain=True)
         for device, component, key, name, value, extra in entities(state, nas):
             topic = f"{PREFIX}/{key}/state"
+            extra = dict(extra)
+            attributes = extra.pop("attributes", None)
             if announce:
-                extra = dict(extra)
                 topics = [f"{PREFIX}/status"] + ([f"{PREFIX}/nas/status"] if extra.pop("live", False) else [])
                 object_id = key if key.startswith("nas") else f"{PREFIX}_{key}"
                 config = {
@@ -118,8 +147,19 @@ class Publisher:
                     "availability": [{"topic": t} for t in topics], "availability_mode": "all", "device": device}
                 if "unit" in extra:
                     extra["unit_of_measurement"] = extra.pop("unit")
+                if attributes is not None:
+                    extra["json_attributes_topic"] = f"{PREFIX}/{key}/attributes"
                 send(f"homeassistant/{component}/{PREFIX}/{key}/config", json.dumps({**config, **extra}), retain=True)
+            if component == "event":
+                continue  # something that happens, not a state: see fire()
+            if attributes is not None:
+                send(f"{PREFIX}/{key}/attributes", json.dumps(attributes, ensure_ascii=False), retain=True)
             send(topic, "None" if value is None else str(value), retain=True)  # "None" is shown as unknown
+
+    def fire(self, event):
+        """Not retained: a restart must not announce old news again."""
+        self.client.publish(f"{PREFIX}/agent_evenement/state", json.dumps(
+            {"event_type": event["kind"], "titre": event["title"], "message": event["message"]}, ensure_ascii=False), qos=1)
 
     def close(self):
         if self.client:

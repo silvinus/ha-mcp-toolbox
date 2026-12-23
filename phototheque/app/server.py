@@ -21,7 +21,7 @@ from aiohttp import web
 
 from edits import Edits
 from nas import Nas, NasError
-from sensors import Publisher
+from sensors import EVENTS, Publisher
 from store import MEDIA, VIDEOS, Store, clean_name
 
 log = logging.getLogger("phototheque")
@@ -39,6 +39,7 @@ MAX_FILE = 20 << 30
 MIN_FREE = 10 << 30
 CACHE_MAX = 5 << 30
 PC_ALIVE_S = 150
+OLD_NEWS_S = 12 * 3600
 LIST_EVERY_S = 3600  # reading the folders wakes the disk of the NAS
 SHA1 = re.compile(r"[0-9a-f]{40}")
 KINDS = ("thumb", "view")
@@ -60,7 +61,9 @@ class App:
         self.listed = self.listed_mark.stat().st_mtime if self.listed_mark.exists() else 0.0
         self.nas_status, self.status_read = {}, 0.0
         self.pc_seen, self.pc_job = None, None
-        self.publisher = Publisher(self.mqtt_credentials)
+        self.publisher, self.publishing, self.news = Publisher(self.mqtt_credentials), asyncio.Lock(), []
+        self.report_file = ROOT / "agent-report.json"
+        self.agent = json.loads(self.report_file.read_text(encoding="utf-8")) if self.report_file.exists() else None
         self.listed_ok = False  # a listing succeeded since the NAS came on
         self.wake = asyncio.Event()
         self.library, self.library_tag = None, None
@@ -148,7 +151,7 @@ class App:
         return {
             **counts, "nas": self.nas_online, "nas_configured": self.nas.configured, "nas_seen": self.nas_seen,
             "nas_error": self.nas_error, "pc": pc, "pc_configured": bool(self.opt.get("pc_token")), "pc_seen": self.pc_seen,
-            "pc_job": self.pc_job if pc else None, "up_to_date": bool(self.listed) and not (counts["to_send"] or counts["to_sort"]),
+            "pc_job": self.pc_job if pc else None, "agent": self.agent, "up_to_date": bool(self.listed) and not (counts["to_send"] or counts["to_sort"]),
             "sorted_at": snapshot.stat().st_mtime if snapshot.exists() else None, "listed_at": self.listed or None, "nas_status": self.nas_status,
             "free": shutil.disk_usage(ROOT).free, "tv": self.tv,
         }
@@ -164,7 +167,10 @@ class App:
 
     async def publish(self):
         try:
-            await self.publisher.publish(self.state(), self.nas_status)
+            async with self.publishing:
+                await self.publisher.publish(self.state(), self.nas_status)
+                while self.news and self.publisher.client:
+                    self.publisher.fire(self.news.pop(0))
         except Exception as error:
             log.warning("Capteurs non publiés : %s", error or type(error).__name__)
 
@@ -539,6 +545,27 @@ class App:
 
     async def agent_hello(self, request):
         self.pc_job = str((await request.json()).get("job") or "")[:200] or None
+        await self.publish()
+        return web.json_response({})
+
+    async def agent_report(self, request):
+        """Diary and progress of the agent. It sends the whole diary each time: only what is new becomes an event."""
+        data = await request.json()
+        events = [{"id": int(e["id"]), "kind": str(e["kind"]), "title": str(e["title"])[:80], "message": str(e["message"])[:250]} for e in data["events"][-30:]]
+        if any(e["kind"] not in EVENTS for e in events):
+            raise web.HTTPBadRequest(text="unknown kind of event")
+        cloud = {k: float(v) if k in ("checked", "copied") else int(v) for k, v in data["cloud"].items() if k in ("busy", "done", "total", "failed", "checked", "copied")}
+        if self.agent is not None:
+            last = max((e["id"] for e in self.agent["events"]), default=0)
+            self.news += [e for e in events if e["id"] > last and time.time() - e["id"] / 1000 < OLD_NEWS_S]
+        self.agent = {"events": events, "problems": [str(p)[:250] for p in data["problems"][:10]], "cloud": cloud}
+        partial = self.report_file.with_suffix(".partial")
+        partial.write_text(json.dumps(self.agent, ensure_ascii=False), encoding="utf-8")
+        partial.replace(self.report_file)
+        if data.get("relist"):  # photos were just added to the NAS: no need to wait for the next hourly reading
+            self.listed_ok = False
+            self.wake.set()
+        await self.publish()
         return web.json_response({})
 
     async def agent_file(self, request):
@@ -649,7 +676,7 @@ class App:
         app.add_routes([
             web.get("/tv/{key}/" + sha1 + ".jpg", self.tv_image), web.get("/tv/{key}/" + sha1 + ".mp4", self.tv_video),
             web.get("/agent/todo", self.agent_todo), web.get("/agent/edits", self.agent_edits), web.post("/agent/edits", self.agent_edits_done),
-            web.post("/agent/hello", self.agent_hello), web.get("/agent/file", self.agent_file),
+            web.post("/agent/hello", self.agent_hello), web.post("/agent/report", self.agent_report), web.get("/agent/file", self.agent_file),
             web.post("/agent/sorted", self.agent_sorted), web.get("/agent/media/{kind:thumb|view}", self.agent_media_list),
             web.put("/agent/media/{kind:thumb|view}/" + sha1, self.agent_media_put), web.put("/agent/snapshot", self.agent_snapshot)])
         return app

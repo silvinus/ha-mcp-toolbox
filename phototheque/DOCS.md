@@ -44,7 +44,9 @@ Avec cette clé, on peut seulement lister, lire, ajouter une photo et lire l'ét
 
 ## Entités
 
-Deux appareils créés par MQTT : **Photothèque** (synchronisation, photos en attente, agent de tri) et **NAS** (disponibilité, espace, santé et température du disque, charge, mémoire, ventilateur).
+Deux appareils créés par MQTT : **Photothèque** (synchronisation, photos en attente, agent de tri, son avancement et son journal) et **NAS** (disponibilité, espace, santé et température du disque, charge, mémoire, ventilateur).
+
+`event.phototheque_agent_evenement` se déclenche à chaque étape de l'agent, avec un `titre` et un `message` : `nouvelles`, `copie`, `tri`, `trie`, `probleme`. Pratique pour une notification.
 
 ## Test
 
