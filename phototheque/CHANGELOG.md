@@ -1,5 +1,10 @@
 # Journal
 
+## 0.3.1
+
+- Albums sur un sujet, demandés au PC : ils réunissent photos et vidéos de plusieurs années et se complètent avec les nouvelles.
+- Les vidéos passent dans le diaporama d'un album, avec le son, 30 secondes au plus chacune.
+
 ## 0.3.0
 
 - Onglet « Suggestions » : des albums préparés par le PC avec les meilleures photos d'un voyage, d'une journée ou d'une personne.

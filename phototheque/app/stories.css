@@ -10,6 +10,7 @@
 #film .back{position:absolute;inset:-6%;background-size:cover;background-position:center;filter:blur(38px) brightness(.45)}#film .head .back{filter:blur(5px) brightness(.55)}
 #film .photo{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;animation:drift var(--t) linear both}@media(min-aspect-ratio:13/10){#film .wide .photo{object-fit:cover}}
 @keyframes drift{from{transform:scale(1)}to{transform:scale(1.09)}}@keyframes away{from{transform:scale(1.09)}to{transform:scale(1)}}
+#film video.photo{animation:none!important;object-fit:contain!important}
 #film .odd .photo{animation-name:away}#film.still .photo{animation-play-state:paused}
 #film .text{position:absolute;left:0;right:0;bottom:0;padding:90px clamp(16px,4vw,56px) calc(clamp(20px,5vh,48px) + env(safe-area-inset-bottom));background:linear-gradient(#0000,#000a);font-size:clamp(17px,2.1vw,28px);text-shadow:0 1px 6px #000;color:#fff}
 #film .title{position:absolute;inset:0;display:grid;place-content:center;text-align:center;padding:24px;color:#fff;text-shadow:0 2px 14px #000}#film .title b{font-size:clamp(32px,6vw,80px);line-height:1.1}#film .title span{font-size:clamp(17px,2.4vw,32px);margin-top:14px}
