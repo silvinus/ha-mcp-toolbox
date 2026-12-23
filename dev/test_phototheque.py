@@ -394,6 +394,56 @@ async def main():
         app.pc_seen = 0
         value = {e[2]: e[4] for e in entities(app.state(), {})}
         check("PC éteint : rien en cours", value["agent_progression"] is None and value["onedrive"] == "PC éteint", value)
+        print("--- Recherche en français")
+        import search
+        said = {"Léna à la plage en 2018": ("la plage", ["Léna"], [2018], []), "lena": ("", ["Léna"], [], []), "photos de Léna et Axel": ("", ["Axel", "Léna"], [], []),
+                "un gâteau d'anniversaire": ("un gâteau d'anniversaire", [], [], []), "la neige en mars": ("la neige", [], [], [3]), "Août 2020": ("", [], [2020], [8]),
+                "un chien sur mars": ("un chien sur mars", [], [], []), "le lenadier": ("le lenadier", [], [], []), "le cœur de Zoé Lou": ("le cœur", ["Zoé Lou"], [], [])}
+        for text, wanted in said.items():
+            got = search.understand(text, ["Léna", "Axel", "Zoé", "Zoé Lou"])
+            check(f"phrase comprise ({text})", (got[0], sorted(got[1]), got[2], got[3]) == wanted, got)
+        check("descriptions envoyées par le PC", app.search.tag() and app.search.vectors.stat().st_size % search.ROW == 0, app.search.tag())
+        check("modèle absent : message clair", (await post("/api/search", {"text": "un arbre"}))[0] == 503)
+        (work / "share" / "models").mkdir(exist_ok=True)
+        for here, there in (("fr_text.onnx", "text.onnx"), ("fr_tokenizer.json", "tokenizer.json"), ("fr_dense.safetensors", "dense.safetensors")):
+            shutil.copy(agent.parent / "models" / here, work / "share" / "models" / there)
+        check("fichiers du modèle conformes", all(hashlib.sha256((work / "share" / "models" / n).read_bytes()).hexdigest() == w for n, (_, w) in search.FILES.items()))
+        os.environ["SEARCH_PYTHON"] = str(agent_python)
+        check("recherche réveillée d'avance", (await post("/api/search", {"text": ""}))[0] == 200 and app.search.process)
+        known = {p[0] for p in (await library())["photos"]} | {sha(photos[5])}  # this one left the NAS: the page hides it
+        status, answer = await post("/api/search", {"text": "un paysage de montagne"})
+        check("recherche par mots", status == 200 and answer["photos"] and len(answer["photos"]) == len(set(answer["photos"])) and set(answer["photos"]) <= known, answer)
+        with closing(sqlite3.connect(work / "photos.db")) as pc:
+            clip = dict(pc.execute("SELECT sha1, clip FROM photos"))
+        code = "import sys,sqlite3,numpy as np;sys.path.insert(0,sys.argv[1]);import server;v=server.FrenchSearch().embed('un paysage de montagne');r=dict(sqlite3.connect(sys.argv[2]).execute('SELECT sha1,clip FROM photos WHERE clip IS NOT NULL'));print(' '.join(sorted(r,key=lambda s:-(np.frombuffer(r[s],np.float32)@v))))"
+        p = await asyncio.create_subprocess_exec(str(agent_python), "-c", code, str(agent.parent), str(work / "photos.db"), stdout=asyncio.subprocess.PIPE)
+        order = [s for s in (await p.communicate())[0].decode().split() if s in set(answer["photos"])]
+        check("même ordre que sur le PC", order == answer["photos"], (order, answer["photos"]))
+        status, answer = await post("/api/search", {"text": "un paysage avec Tom"})
+        lib = await library()
+        tom = {lib["photos"][i][0] for g in lib["people"] if g["name"] == "Tom" for i in g["photos"]}
+        check("recherche limitée à une personne", tom and set(answer["photos"]) == tom and answer["text"] == "un paysage", answer)
+        status, answer = await post("/api/search", {"text": "août 2025"})
+        check("recherche par date", answer["photos"] and all(p[1].startswith("2025-08") for p in lib["photos"] if p[0] in answer["photos"]), answer)
+        check("année sans photo", (await post("/api/search", {"text": "un arbre en 1950"}))[1]["photos"] == [])
+        app.search.process.kill()
+        await app.search.process.wait()
+        check("relancée après un arrêt", (await post("/api/search", {"text": "un arbre"}))[0] == 200)
+        search.IDLE_S, sleep = -1, asyncio.sleep
+        idle = asyncio.create_task(app.search.keep_ready(None))
+        asyncio.sleep = lambda s: sleep(0.01)
+        for _ in range(100):
+            await sleep(0.05)
+            if app.search.process is None:
+                break
+        idle.cancel()
+        asyncio.sleep = sleep
+        check("mémoire rendue après usage", app.search.process is None)
+        async with http.put(LAN + "/agent/vectors", data=b"abc", headers={"Authorization": f"Bearer {TOKEN}"}) as r:
+            check("description abîmée refusée", r.status == 400 and app.search.tag())
+        async with http.put(LAN + "/agent/vectors", data=b"abc") as r:
+            check("description sans jeton refusée", r.status == 401)
+
         print("--- Souvenirs du jour")
         from datetime import date as day_of
         import memories

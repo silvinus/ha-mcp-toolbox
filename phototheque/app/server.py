@@ -22,6 +22,7 @@ from aiohttp import web
 from edits import Edits
 import memories
 from nas import Nas, NasError
+from search import Search, Unavailable
 from sensors import EVENTS, Publisher
 from store import MEDIA, VIDEOS, Store, clean_name
 
@@ -69,6 +70,7 @@ class App:
         self.wake = asyncio.Event()
         self.library, self.library_tag = None, None
         self.memory, self.memory_key = None, None
+        self.search = Search(ROOT)
         self.uploads, self.fetching = {}, {}
         self.tv, self.tv_task = None, None
         self.session = None
@@ -329,6 +331,17 @@ class App:
         gone = self.edits.cancel(request.match_info["id"])
         return web.json_response({"cancelled": gone, "edits": self.edits.list()})
 
+    async def api_search(self, request):
+        """An empty text only wakes the search up, while the user is typing."""
+        text = str((await request.json())["text"]).strip()[:200]
+        try:
+            if not text:
+                await self.search.warm()
+                return web.json_response({})
+            return web.json_response(await self.search.find(text))
+        except Unavailable as error:
+            raise web.HTTPServiceUnavailable(text=str(error))
+
     async def api_library(self, request):
         if self.library is None:
             self.build_library()
@@ -565,7 +578,7 @@ class App:
 
     async def agent_todo(self, request):
         rows = self.store.to_sort(self.nas_online)
-        return web.json_response({"nas": self.nas_online, "todo": [dict(r) for r in rows], "snapshot": (ROOT / "snapshot.db").exists(), "missing": sorted(self.store.missing())})
+        return web.json_response({"nas": self.nas_online, "todo": [dict(r) for r in rows], "snapshot": (ROOT / "snapshot.db").exists(), "vectors": self.search.tag(), "missing": sorted(self.store.missing())})
 
     async def agent_edits(self, request):
         return web.json_response({"edits": self.edits.take()})
@@ -661,6 +674,16 @@ class App:
         log.info("Tri reçu du PC : %d photos", count)
         return web.json_response({"photos": count})
 
+    async def agent_vectors(self, request):
+        """The numbers that describe the photos, for the search."""
+        partial, digest = ROOT / "vectors.partial", hashlib.sha1()
+        with partial.open("wb") as out:
+            async for block in request.content.iter_chunked(1 << 18):
+                out.write(block)
+                digest.update(block)
+        self.search.store(partial, digest.hexdigest())
+        return web.json_response({})
+
     # ----- servers -----
 
     @web.middleware
@@ -692,7 +715,7 @@ class App:
         app = web.Application(middlewares=[self.ingress_only])
         sha1 = r"{sha1:[0-9a-f]{40}}"
         app.add_routes([
-            web.get("/", self.index), web.get("/{file:(?:stories|junk)\\.(?:js|css)}", self.script), web.get("/api/others", self.api_others), web.get("/api/state", self.api_state), web.get("/api/library", self.api_library),
+            web.get("/", self.index), web.get("/{file:(?:stories|junk|search)\\.(?:js|css)}", self.script), web.get("/api/others", self.api_others), web.get("/api/state", self.api_state), web.get("/api/library", self.api_library), web.post("/api/search", self.api_search),
             web.get("/{kind:thumb|view}/" + sha1, self.image), web.get(r"/face/{id:\d+}", self.face),
             web.get("/api/original/" + sha1, self.api_original),
             web.post("/api/edits", self.edit), web.post("/api/edits/{id:[0-9a-f]{24}}/cancel", self.edit_cancel),
@@ -709,7 +732,7 @@ class App:
             web.get("/agent/todo", self.agent_todo), web.get("/agent/edits", self.agent_edits), web.post("/agent/edits", self.agent_edits_done),
             web.post("/agent/hello", self.agent_hello), web.post("/agent/report", self.agent_report), web.get("/agent/file", self.agent_file),
             web.post("/agent/sorted", self.agent_sorted), web.get("/agent/media/{kind:thumb|view}", self.agent_media_list),
-            web.put("/agent/media/{kind:thumb|view}/" + sha1, self.agent_media_put), web.put("/agent/snapshot", self.agent_snapshot)])
+            web.put("/agent/media/{kind:thumb|view}/" + sha1, self.agent_media_put), web.put("/agent/snapshot", self.agent_snapshot), web.put("/agent/vectors", self.agent_vectors)])
         return app
 
     async def run(self):
@@ -722,7 +745,12 @@ class App:
                 await runner.setup()
                 await web.TCPSite(runner, port=port).start()
             log.info("Photothèque prête")
-            await self.nas_loop()
+            search = asyncio.create_task(self.search.keep_ready(self.session))
+            try:
+                await self.nas_loop()
+            finally:
+                search.cancel()
+                await self.search.stop()
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 ARG BUILD_FROM
-FROM alpine:3.22
-RUN apk add --no-cache python3 py3-aiohttp py3-paho-mqtt openssh-client-default tzdata
+FROM python:3.12-slim
+RUN apt-get update && apt-get install -y --no-install-recommends openssh-client tzdata && rm -rf /var/lib/apt/lists/*
+RUN pip install --no-cache-dir aiohttp==3.14.5 paho-mqtt==2.2.0 numpy==2.2.6 onnxruntime==1.23.2 "tokenizers<1"
 COPY app/ /app/
 CMD ["python3", "-u", "/app/server.py"]

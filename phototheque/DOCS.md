@@ -15,6 +15,10 @@ Les fichiers sont dans `/share/phototheque` : images d'affichage, résultat du t
 
 Les onglets *Personnes*, *À trier* et *Albums* permettent de nommer les visages, de répondre aux questions du tri et de renommer un album. Le résultat s'affiche tout de suite. Le Pi garde les réponses jusqu'à ce que le PC les ait appliquées, une seule fois chacune, même si la liaison coupe. Une demande impossible revient avec son explication. Rien n'est renommé ni effacé sur le NAS.
 
+## Chercher en français
+
+L'onglet *Recherche* compare la phrase à la description chiffrée que le PC a faite de chaque photo. Les prénoms connus, les mois et les années servent de filtres exacts. Le calcul se fait sur le Pi, dans un programme à part, démarré à la première recherche et arrêté après 5 minutes. Il ne démarre pas si le Pi a moins de 600 Mo disponibles.
+
 ## Dans l'onglet Média
 
 Le module `custom_components/phototheque` ajoute « Photothèque » à l'onglet Média de Home Assistant : Souvenirs, Personnes, Albums, Dates et Lieux, à envoyer sur une TV ou un écran, même NAS éteint. Il lit les images gardées par l'app et n'écrit rien. Les vidéos restent dans l'app.

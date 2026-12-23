@@ -1,5 +1,10 @@
 # Journal
 
+## 0.7.0
+
+- Onglet « Recherche » : décrire la photo en français, avec si besoin un prénom, un mois ou une année (« Léna à la plage en 2018 »). Le Pi répond seul, PC éteint.
+- Le modèle de texte est téléchargé une fois (135 Mo). Il n'occupe la mémoire (environ 300 Mo) que pendant les recherches, et s'arrête après 5 minutes.
+
 ## 0.6.0
 
 - Souvenirs du jour dans Home Assistant : un capteur avec le nombre de photos et les années, et une image du jour. De quoi faire une notification, même PC éteint.
