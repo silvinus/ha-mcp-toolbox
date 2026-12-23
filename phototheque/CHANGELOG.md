@@ -1,5 +1,9 @@
 # Journal
 
+## 0.3.2
+
+- Diaporama : les vidéos suivantes sont préparées d'avance, pour attendre moins longtemps.
+
 ## 0.3.1
 
 - Albums sur un sujet, demandés au PC : ils réunissent photos et vidéos de plusieurs années et se complètent avec les nouvelles.
