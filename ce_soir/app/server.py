@@ -12,6 +12,7 @@ from aiohttp import web
 
 from picker import card, pick
 from tmdb import PLATFORMS, Tmdb, TmdbError
+from tv import Tv, TvError
 
 log = logging.getLogger("ce_soir")
 
@@ -27,6 +28,7 @@ AGAIN_S = 3 * 86400
 class App:
     def __init__(self, options):
         self.tmdb = Tmdb(options.get("tmdb_key"), {name: options.get(name, True) for name in PLATFORMS})
+        self.tv = Tv(options.get("tv_remote"))
         self.file = DATA / "avis.json"
         saved = json.loads(self.file.read_text(encoding="utf-8")) if self.file.exists() else {}
         self.opinions, self.shown = saved.get("opinions", {}), saved.get("shown", {})
@@ -89,7 +91,11 @@ class App:
         return web.json_response({"liked": sum(o["verdict"] == "like" for o in self.opinions.values())})
 
     async def api_state(self, request):
-        return web.json_response({"key": bool(self.tmdb.key), "liked": sum(o["verdict"] == "like" for o in self.opinions.values())})
+        return web.json_response({"key": bool(self.tmdb.key), "tv": bool(self.tv.entity), "liked": sum(o["verdict"] == "like" for o in self.opinions.values())})
+
+    async def api_open(self, request):
+        await self.tv.open((await request.json())["platform"])
+        return web.json_response({})
 
     @web.middleware
     async def guard(self, request, handler):
@@ -100,7 +106,7 @@ class App:
             raise web.HTTPForbidden()
         try:
             return await handler(request)
-        except TmdbError as error:
+        except (TmdbError, TvError) as error:
             return web.json_response({"error": str(error)}, status=502)
         except (AttributeError, KeyError, TypeError, ValueError):
             log.exception("Demande invalide")
@@ -110,11 +116,11 @@ class App:
         app = web.Application(middlewares=[self.guard])
         app.add_routes([
             web.get("/", self.index), web.get("/api/state", self.api_state), web.get("/api/picks", self.api_picks),
-            web.get("/api/list", self.api_list), web.get("/api/search", self.api_search), web.post("/api/opinion", self.api_opinion)])
+            web.get("/api/list", self.api_list), web.get("/api/search", self.api_search), web.post("/api/opinion", self.api_opinion), web.post("/api/open", self.api_open)])
         return app
 
     async def run(self):
-        async with aiohttp.ClientSession() as self.tmdb.session:
+        async with aiohttp.ClientSession() as self.tmdb.session, aiohttp.ClientSession() as self.tv.session:
             runner = web.AppRunner(self.pages(), access_log=None)
             await runner.setup()
             await web.TCPSite(runner, port=PORT).start()

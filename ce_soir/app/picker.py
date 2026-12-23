@@ -33,7 +33,7 @@ def certificate(kind, d):
                 for r in d.get("release_dates", {}).get("results", [])}
     else:
         rows = {r["iso_3166_1"]: r.get("rating") or "" for r in d.get("content_ratings", {}).get("results", [])}
-    return next(((c, rows[c].strip()) for c in ("FR", "US") if rows.get(c, "").strip()), None)
+    return next(((c, rows[c].strip()) for c in ("FR", "US") if rows.get(c, "").strip() not in ("", "NR")), None)  # not rated
 
 
 def for_family(kind, d):

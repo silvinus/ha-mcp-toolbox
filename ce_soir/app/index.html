@@ -17,13 +17,13 @@ input{padding:11px 12px;border-radius:10px;border:1px solid var(--line);backgrou
 .pick{display:grid;grid-template-columns:150px 1fr;gap:14px;background:var(--card);border-radius:14px;padding:12px;margin-bottom:12px}
 .pick img,.pick .none{width:100%;aspect-ratio:2/3;object-fit:cover;border-radius:8px;background:var(--line)}
 .pick p{margin:8px 0}.tags{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}.tag{border:1px solid var(--line);border-radius:20px;padding:1px 10px;font-size:13px}.tag.on{background:var(--ok);border-color:var(--ok);color:#0b1220;font-weight:600}.tag.off{border-color:var(--warn);color:var(--warn)}
-.acts{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:8px;margin-top:10px}.acts .btn{background:var(--bg);padding:8px}
+.acts{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:8px;margin-top:10px}.acts .btn{background:var(--bg);padding:8px}.acts .play{background:#6ea8ff2b;border-color:var(--accent)}.foot{grid-column:1/-1;display:grid;gap:6px}
 .text{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;cursor:pointer}.text.open{display:block}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px;margin-top:12px}.mini{background:var(--card);border-radius:10px;overflow:hidden;font-size:13px;display:flex;flex-direction:column}.mini img,.mini .none{width:100%;aspect-ratio:2/3;object-fit:cover;background:var(--line)}.mini div{padding:8px;flex:1}.mini .btn{border:0;border-top:1px solid var(--line);border-radius:0}
 .box{background:var(--card);border-radius:14px;padding:16px}.box ol{padding-left:20px}
 footer{padding:20px 12px calc(20px + env(safe-area-inset-bottom));text-align:center;font-size:12px;color:var(--dim)}footer img{height:10px;margin-right:6px}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-@media(max-width:560px){.pick{grid-template-columns:96px 1fr;gap:12px}.pick .acts,.pick .more{grid-column:1/-1}.acts{grid-template-columns:1fr 1fr;margin-top:0}.more p{margin:0}}
+@media(max-width:560px){.pick{grid-template-columns:96px 1fr;gap:12px}.pick .more{grid-column:1/-1}.acts{grid-template-columns:1fr 1fr;margin-top:0}.more p{margin:0}}
 </style>
 </head>
 <body>
@@ -35,7 +35,8 @@ const $ = (tag, props = {}, ...kids) => { const e = Object.assign(document.creat
 const page = document.getElementById('page'), tabs = document.getElementById('tabs');
 const TABS = {picks: 'Propositions', later: 'À voir', tastes: 'Mes goûts'};
 const want = Object.assign({kind: 'movie', family: false, short: false}, JSON.parse(localStorage.getItem('ce-soir') || '{}'));
-let tab = 'picks', turn = 0, cards = null;
+let tab = 'picks', turn = 0, cards = null, tv = false;
+const ready = api('api/state').then(s => tv = s.tv).catch(() => {});
 
 async function api(path, body) {
   const r = await fetch(path, body ? {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Ce-Soir': '1'}, body: JSON.stringify(body)} : {});
@@ -60,6 +61,13 @@ function pick(c, acts) {
       $('div', {className: 'tags'}, ...(c.on.length ? c.on.map(p => $('span', {className: 'tag on', textContent: p})) : [$('span', {className: 'tag off', textContent: 'Plus dans tes abonnements'})]), ...c.genres.map(g => $('span', {className: 'tag', textContent: g}))),
       c.why && $('div', {className: 'dim', textContent: `Parce que tu as aimé « ${c.why} »`})),
     $('div', {className: 'more'}, text));
+  const said = $('div', {className: 'dim', role: 'status'});
+  const opens = tv && c.on.length ? $('div', {className: 'acts'}, ...c.on.map(p => $('button', {className: 'btn play', textContent: `Ouvrir ${p} sur la TV`, onclick: async e => {
+    const b = e.currentTarget; b.disabled = true; said.textContent = 'La TV ouvre l\'application…';
+    try { await api('api/open', {platform: p}); said.textContent = `${p} s'ouvre sur la TV. Cherche « ${c.title} » dedans.`; }
+    catch (x) { said.textContent = x.message; }
+    b.disabled = false;
+  }}))) : null;
   const bar = $('div', {className: 'acts'}, ...acts.map(([label, verdict]) => $('button', {className: 'btn', textContent: label, onclick: async () => {
     bar.querySelectorAll('button').forEach(b => b.disabled = true);
     try {
@@ -68,8 +76,8 @@ function pick(c, acts) {
       box.replaceWith($('div', {className: 'box dim', style: 'margin-bottom:12px', textContent: `${c.title} : ${verdict === null ? 'retiré de la liste' : `noté « ${label} »`}`}));
     } catch (e) { bar.querySelectorAll('button').forEach(b => b.disabled = false); bar.append(trouble(e)); }
   }})));
-  box.append(bar);
-  if (matchMedia('(min-width:561px)').matches) box.children[1].append(box.querySelector('.more'), bar);
+  const foot = $('div', {className: 'foot'}, opens, said, bar); box.append(foot);
+  if (matchMedia('(min-width:561px)').matches) box.children[1].append(box.querySelector('.more'), foot);
   return box;
 }
 
@@ -113,6 +121,7 @@ const views = {
 async function show() {
   const mine = ++turn;
   tabs.replaceChildren(...Object.entries(TABS).map(([id, label]) => $('button', {role: 'tab', textContent: label, ariaSelected: String(id === tab), onclick: () => { tab = id; page.replaceChildren($('p', {className: 'dim', textContent: 'Chargement…'})); show(); }})));
+  await ready; if (mine !== turn) return;
   try { await views[tab](mine); } catch (e) { if (mine === turn) page.replaceChildren(trouble(e)); }
 }
 show();

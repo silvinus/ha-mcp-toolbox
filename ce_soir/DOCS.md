@@ -8,6 +8,10 @@ Propose cinq films ou séries compris dans tes abonnements en France : Netflix, 
 2. La coller dans l'onglet **Configuration** de l'app, champ `tmdb_key`. La « clé d'API » et le « jeton d'accès en lecture » marchent tous les deux.
 3. Enregistrer, puis redémarrer l'app.
 
+## Ouvrir sur la TV
+
+Avec l'intégration « Android TV Remote », mettre l'entité `remote.…` de la TV dans `tv_remote`. Le bouton allume la TV si besoin et ouvre l'application. Le titre reste à chercher dedans : ces applications ignorent l'adresse d'un titre reçue par cette télécommande.
+
 ## Comment les titres sont choisis
 
 - Seuls les titres **inclus dans l'abonnement** sont proposés, jamais ceux en location ou à l'achat. La disponibilité est revérifiée pour chaque titre.

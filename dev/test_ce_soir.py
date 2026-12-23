@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 
 work = Path(tempfile.mkdtemp())
-os.environ |= {"DATA_DIR": str(work), "ALLOWED_IP": "", "TMDB_API": "http://127.0.0.1:8198/3", "PORT": "8197"}
+os.environ |= {"DATA_DIR": str(work), "ALLOWED_IP": "", "TMDB_API": "http://127.0.0.1:8198/3", "PORT": "8197", "API_URL": "http://127.0.0.1:8198/ha", "SUPERVISOR_TOKEN": "jeton-ha"}
 sys.path.insert(0, str(Path(__file__).parent.parent / "ce_soir" / "app"))
 import aiohttp
 from aiohttp import web
@@ -44,6 +44,20 @@ def title(kind, n):
                 "last_episode_to_air": {"runtime": 25}, "content_ratings": {"results": [{"iso_3166_1": "US", "rating": "TV-MA" if fr == "16" else fr and "TV-PG"}]}}
 
 
+tv, orders = {"state": "off"}, []
+
+
+async def fake_ha(request):
+    if request.headers.get("Authorization") != "Bearer jeton-ha":
+        return web.json_response({}, status=401)
+    if request.method == "GET":
+        return web.json_response(tv)
+    orders.append(await request.json())
+    if tv["state"] == "off":
+        tv["state"] = "on"
+    return web.json_response([])
+
+
 async def fake(request):
     path, q = request.path.removeprefix("/3"), request.query
     asked.append((path, dict(q)))
@@ -68,11 +82,12 @@ async def main():
     lines = io.StringIO()
     logging.basicConfig(stream=lines, level=logging.DEBUG)
     api = web.Application()
+    api.router.add_route("*", "/ha/{all:.*}", fake_ha)
     api.router.add_get("/{all:.*}", fake)
     runner = web.AppRunner(api, access_log=None)
     await runner.setup()
     await web.TCPSite(runner, "127.0.0.1", 8198).start()
-    app = server.App({"tmdb_key": KEY})
+    app = server.App({"tmdb_key": KEY, "tv_remote": "remote.tv"})
     task = asyncio.create_task(app.run())
     await asyncio.sleep(.5)
     if "--serve" in sys.argv:
@@ -118,6 +133,19 @@ async def main():
         check("recherche sans les personnes", [(r["key"], r["verdict"]) for r in rows] == [("movie:11", "like")], rows)
         check("avis gardés après un redémarrage", server.App({"tmdb_key": KEY}).opinions == app.opinions)
         check("avis retiré", await say("movie:7", None) == 200 and "movie:7" not in app.opinions)
+        rated = lambda fr, us: picker.for_family("tv", {"content_ratings": {"results": [{"iso_3166_1": "FR", "rating": fr}, {"iso_3166_1": "US", "rating": us}]}})
+        check("non classé en France : avis américain", rated("NR", "TV-G") and not rated("NR", "NR") and not rated("16", "TV-G"))
+
+        async def launch(platform, headers=head):
+            async with web_.post("/api/open", json={"platform": platform}, headers=headers) as r:
+                return r.status
+        check("TV éteinte : allumée puis application", await launch("Netflix") == 200 and orders == [
+            {"entity_id": "remote.tv"}, {"entity_id": "remote.tv", "activity": "https://www.netflix.com/title"}], orders)
+        orders.clear()
+        check("TV allumée : application seulement", [await launch(p) for p in ("Prime Video", "Disney+", "HBO Max")] == [200] * 3 and len(orders) == 3 and all("activity" in o for o in orders), orders)
+        orders.clear()
+        tv["state"] = "unavailable"
+        check("TV absente, plateforme inconnue, autre site : rien n'est envoyé", [await launch("Netflix"), await launch("Autre"), await launch("Netflix", {})] == [502, 400, 403] and not orders, orders)
         app.tmdb.cache.clear()
         app.tmdb.key = "eyJjeton"
         check("jeton d'accès accepté, hors de l'adresse", (await get("/api/picks"))[0] == 200 and "api_key" not in asked[-1][1])
