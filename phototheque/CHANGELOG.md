@@ -1,5 +1,9 @@
 # Journal
 
+## 0.8.2
+
+- Onglet « Films » : les films de l’année ne sont plus cachés en bas des suggestions.
+
 ## 0.8.1
 
 - Quiz plus varié : jamais deux questions sur le même jour, et des photos avec quelqu’un de connu pour les lieux.

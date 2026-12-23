@@ -158,6 +158,7 @@ const views={
  'Albums'(){main.replaceChildren(covers([...groupBy(P.filter(p=>p.album),p=>p.album)].sort((a,b)=>a[0].localeCompare(b[0],'fr',{numeric:true})),views.Albums,albumName))},
  'Suggestions'(){suggestions()},
  'Lieux'(){main.replaceChildren(...mapButton(),covers([...groupBy(P.filter(p=>p.place),p=>p.place)].sort((a,b)=>b[1].length-a[1].length),views.Lieux))},
+ 'Films'(){filmsTab()},
  'Quiz'(){quizTab()},
  'Ajouter'(){const pick=el('input',{type:'file',multiple:true,accept:'image/*,video/*,.heic'}),album=el('input',{placeholder:'Album (facultatif)',ariaLabel:'Album',maxLength:80}),zone=el('label',{className:'drop'},pick,el('b',{textContent:'Glisse tes photos et vidéos ici'}),el('br'),'ou touche pour les choisir'),box=el('div',{id:'state'});
   const add=fs=>{for(const f of fs){const line=el('div',{className:'row'},el('span',{textContent:f.name}),el('span',{textContent:'en attente'}));log.prepend(line);queue.push([f,album.value,line])}drain()};

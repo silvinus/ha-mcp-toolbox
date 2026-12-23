@@ -33,8 +33,8 @@ const storyTold=e=>`Album « ${(T.find(t=>t.key===e.story)||{}).title||'proposé
 
 const storyCards=(list,back)=>el('div',{className:'grid covers'},...list.map(t=>el('button',{className:'tile',onclick:()=>openStory(t.key,back)},el('img',{src:'thumb/'+t.cover.s,loading:'lazy',alt:''}),el('span',{textContent:`${t.title} · ${t.photos.length}`}))));
 function suggestions(){openKey=null;const part=(title,state)=>{const l=T.filter(t=>t.state===state);return l.length?[el('h2',{textContent:title}),storyCards(l,suggestions)]:[]};
- if(!T.length)return main.replaceChildren(note('Pas encore d’album proposé. Le PC les prépare pendant son tri.'),...films());
- main.replaceChildren(note('Le PC réunit les photos d’un même événement et choisit les meilleures. Rien n’est copié ni déplacé.'),...part('Mes albums','kept'),...part('À découvrir','proposed'),...part('Refusés','refused'),...films());scrollTo(0,0)}
+ if(!T.length)return main.replaceChildren(note('Pas encore d’album proposé. Le PC les prépare pendant son tri.'));
+ main.replaceChildren(note('Le PC réunit les photos d’un même événement et choisit les meilleures. Rien n’est copié ni déplacé.'),...part('Mes albums','kept'),...part('À découvrir','proposed'),...part('Refusés','refused'));scrollTo(0,0)}
 
 let storyBack=null;
 function openStory(key,back){openKey=key;storyBack=back;sizeNote='';asked=null;drawStory();scrollTo(0,0)}

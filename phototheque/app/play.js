@@ -45,10 +45,12 @@ const mapButton=()=>(J.spots||[]).length?[el('div',{className:'bar'},button('�
 function films(){const done=S.films||[],asked=S.films_asked||[],many=groupBy(P.filter(p=>p.sure&&!p.v),p=>date(p.t).getFullYear()),years=[...many].filter(([,l])=>l.length>=40).map(([y])=>y).reverse();
  if(!done.length&&!years.length)return[];
  const year=el('select',{ariaLabel:'Année'},...years.map(y=>el('option',{value:y,textContent:y}))),music=el('select',{ariaLabel:'Musique'},el('option',{value:'',textContent:'Musique au hasard'}),...(J.music||[]).map(([path,title])=>el('option',{value:path,textContent:title}))),msg=el('span',{className:'dim',role:'status'});
- const redo=r=>{Object.assign(S,r);const at=scrollY;suggestions();scrollTo(0,at)};
+ const redo=r=>{Object.assign(S,r);const at=scrollY;filmsTab();scrollTo(0,at)};
  return[el('h2',{textContent:'Films de l’année',id:'films'}),...done.map(f=>el('div',{className:'row filmrow'},el('span',{textContent:`🎬 Film ${f.year} · ${size(f.bytes)}`}),el('span',{},button('▶ Voir',()=>{const box=sheet(),v=el('video',{src:`film/${f.year}?v=${f.at}`,controls:true,autoplay:true,playsInline:true,className:'big'});box.onclose=()=>v.pause();box.replaceChildren(v,el('div',{className:'bar'},el('a',{className:'btn',href:`film/${f.year}?dl`,download:`Film ${f.year}.mp4`,textContent:'Télécharger'}),button('Fermer',()=>box.close())));box.showModal()}),' ',button('📺',e=>showOnTv(e.target.parentElement,{show:'film',year:f.year}))))),
   ...asked.map(f=>el('div',{className:'row'},el('span',{textContent:`Film ${f.year}`}),el('span',{},f.error?`échec : ${f.error} `:S.pc?'le PC le prépare ':'attend le PC ',button('Annuler',async()=>redo(await call(`api/films/${f.year}/cancel`,{})))))),
   years.length?el('div',{className:'bar'},year,music,button(done.length?'Faire un autre film':'Faire le film',async()=>{try{redo(await call('api/films',{year:+year.value,music:music.value}))}catch(e){msg.textContent=e.message}},'main'),msg):null].filter(Boolean)}
+
+function filmsTab(){const l=films();main.replaceChildren(...(l.length?[...l,note('Le PC choisit les photos et les vidéos de l’année, avec une musique. Compte environ 5 minutes, PC allumé.')]:[note('Il n’y a pas encore assez de photos datées pour un film.')]))}
 
 // ----- quiz -----
 function quizTab(){main.replaceChildren(el('h2',{textContent:'Quiz photo'}),note('Dix questions sur vos photos : en quelle année, où, qui, quel âge ?'),el('div',{className:'bar'},button('Jouer ici',playQuiz,'main'),button('📺 Jouer sur la TV',e=>showOnTv(e.target,{show:'quiz'}))),note('Sur la TV, chacun répond à voix haute : la réponse s’affiche après 18 secondes.'))}
