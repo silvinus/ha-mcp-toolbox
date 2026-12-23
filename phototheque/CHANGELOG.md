@@ -1,5 +1,9 @@
 # Journal
 
+## 0.4.1
+
+- Les captures d'écran où l'on voit quelqu'un ont leur propre groupe.
+
 ## 0.4.0
 
 - « À trier » : rubrique « Sans intérêt ? » avec les captures d'écran, blagues, images reçues, étiquettes et papiers, par groupe.
