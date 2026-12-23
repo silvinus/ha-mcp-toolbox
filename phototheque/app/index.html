@@ -13,7 +13,7 @@ main{padding:12px;max-width:1700px;margin:auto}.dim{color:var(--dim)}h2{font-siz
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(150px,30vw),1fr));gap:6px}.covers{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
 .tile{position:relative;padding:0;border:0;background:var(--card);border-radius:8px;overflow:hidden;color:inherit;font:inherit;text-align:left;cursor:pointer}
 .tile img{display:block;width:100%;aspect-ratio:1;object-fit:cover}.tile span{display:block;padding:6px 8px;font-size:13px}.round img{border-radius:50%;padding:10px}.round{text-align:center}
-.tile .tag{position:absolute;top:6px;right:6px;background:#000b;color:#fff;border-radius:10px;padding:1px 8px}
+.tile .tag{position:absolute;top:6px;right:6px;background:#000b;color:#fff;border-radius:10px;padding:1px 8px;font-size:12px}
 .btn{background:var(--card);border:1px solid var(--line);color:inherit;border-radius:8px;padding:9px 14px;font:inherit;cursor:pointer}.btn.main{background:var(--accent);border-color:var(--accent);color:#0b1220;font-weight:600}.btn:disabled{opacity:.5}
 .bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
 input,select{padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:inherit;font:inherit;max-width:100%}
@@ -34,7 +34,7 @@ body:has(#show[open]){overflow:hidden}#show{position:fixed;inset:0;z-index:9;bor
 .card{display:flex;flex-direction:column;gap:4px}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 </style>
-<link rel="stylesheet" href="stories.css"><link rel="stylesheet" href="junk.css"><link rel="stylesheet" href="play.css">
+<link rel="stylesheet" href="stories.css"><link rel="stylesheet" href="junk.css"><link rel="stylesheet" href="play.css"><link rel="stylesheet" href="memories.css">
 </head>
 <body>
 <header><nav role="tablist" id="tabs"></nav></header>
@@ -42,7 +42,7 @@ body:has(#show[open]){overflow:hidden}#show{position:fixed;inset:0;z-index:9;bor
 <dialog id="show" aria-label="Photo"><img id="img" alt=""><video id="vid" controls playsinline hidden></video>
 <button class="side" id="prev" aria-label="Photo précédente">‹</button><button class="side" id="next" aria-label="Photo suivante">›</button>
 <div class="tools"><button id="heart" aria-label="Ajouter aux favoris">♡</button><button id="alike" aria-label="Photos qui ressemblent" title="Photos qui ressemblent">≈</button><button id="play" aria-label="Diaporama">▶</button><a id="orig" target="_blank" rel="noopener">Original</a><button id="close" aria-label="Fermer">✕</button></div><p id="cap"></p></dialog>
-<script src="stories.js"></script><script src="junk.js"></script><script src="search.js"></script><script src="play.js"></script>
+<script src="stories.js"></script><script src="junk.js"></script><script src="search.js"></script><script src="play.js"></script><script src="memories.js"></script>
 <script>
 const $=i=>document.getElementById(i),main=$('main');let A=[],P=[],G=[],U=[],C=new Map,K=[],J=null,S={},tab='';
 const el=(t,p={},...k)=>{const e=document.createElement(t);for(const[a,v]of Object.entries(p))a in e?e[a]=v:e.setAttribute(a,v);e.append(...k.filter(x=>x!=null));return e};
@@ -77,7 +77,7 @@ const oneOf=ps=>{const seen=new Map;for(const p of ps)if(p.g){const q=seen.get(p
 const seen=new IntersectionObserver(es=>{for(const e of es)if(e.isIntersecting)e.target.more()},{rootMargin:'1200px'});
 // Tiles are added while scrolling: 20,000 at once would freeze a phone.
 function grid(ps,label){const items=oneOf(ps),box=el('div',{className:'grid'}),end=el('div');let at=0;
- end.more=()=>{for(const[p,n]of items.slice(at,at+=120))box.append(el('button',{className:'tile',ariaLabel:day(p),onclick:()=>view(ps,ps.indexOf(p))},el('img',{src:'thumb/'+p.s,loading:'lazy',alt:''}),n>1?el('span',{className:'tag',textContent:'+'+(n-1)}):p.v?el('span',{className:'tag',textContent:'▶'}):null,label?el('span',{textContent:label(p)}):null));if(at>=items.length)seen.unobserve(end);else{seen.unobserve(end);seen.observe(end)}};
+ end.more=()=>{for(const[p,n]of items.slice(at,at+=120))box.append(el('button',{className:'tile',ariaLabel:day(p),onclick:()=>view(ps,ps.indexOf(p))},el('img',{src:'thumb/'+p.s,loading:'lazy',alt:''}),n>1?el('span',{className:'tag',textContent:n+' semblables',title:n+' photos semblables : la meilleure est montrée, les autres sont derrière'}):p.v?el('span',{className:'tag',textContent:'▶'}):null,label?el('span',{textContent:label(p)}):null));if(at>=items.length)seen.unobserve(end);else{seen.unobserve(end);seen.observe(end)}};
  end.more();return el('div',{},box,end)}
 function detail(title,ps,back,label,more){main.replaceChildren(el('div',{className:'bar'},el('button',{className:'btn',textContent:'← Retour',onclick:back}),...actions(ps)),el('h2',{textContent:`${title} – ${plural(ps.length,'photo')}`}),...(more?[more]:[]),grid(ps,label));scrollTo(0,0)}
 const covers=(entries,back,more)=>el('div',{className:'grid covers'},...entries.map(([k,ps])=>el('button',{className:'tile',onclick:()=>detail(k,ps,back,null,more?.(k))},el('img',{src:'thumb/'+ps[ps.length>>1].s,loading:'lazy',alt:''}),el('span',{textContent:`${k} · ${ps.length}`}))));
@@ -139,10 +139,7 @@ function pending(){const l=S.edits||[],box=el('div'),msg=el('p',{className:'dim'
  if(J.undo&&!l.some(e=>e.kind==='undo'))box.append(el('h2',{textContent:'Dernière modification appliquée'}),el('div',{className:'row'},el('span',{textContent:J.undo.label}),el('span',{},el('button',{className:'btn',textContent:'Annuler',onclick:()=>act(()=>edit({kind:'undo',...J.undo}))}))));
  box.append(msg);return box}
 const views={
- 'Souvenirs'(){const now=new Date,useless=new Set([...[...N.values()].flat(),...K]),same=P.filter(p=>!useless.has(p)&&p.sure&&date(p.t).getDate()===now.getDate()&&date(p.t).getMonth()===now.getMonth()&&date(p.t).getFullYear()<now.getFullYear());
-  if(!P.length)return main.replaceChildren(note('Aucune photo triée pour l’instant. Elles apparaîtront ici dès que le PC aura envoyé son tri.'));
-  const month=P.filter(p=>!useless.has(p)&&p.sure&&date(p.t).getMonth()===now.getMonth()&&date(p.t).getFullYear()<now.getFullYear()),ps=same.length?same:month;
-  main.replaceChildren(el('h2',{textContent:same.length?'Ce jour-là':'Ce mois-ci, les autres années'}),el('div',{className:'bar'},...(ps.length?actions(ps):[])),...(ps.length?[...groupBy(ps,p=>date(p.t).getFullYear())].reverse().flatMap(([y,l])=>[el('h2',{textContent:`${y} · il y a ${plural(now.getFullYear()-y,'an')}`}),grid(l)]):[note('Pas de souvenir à cette date.')]))},
+ 'Souvenirs'(){memoriesTab()},
  'Recherche'(){searchTab()},
  'Favoris'(){favorites()},
  'Personnes'(){main.replaceChildren(...(G.length>1?[together()]:[]),faces([...G].sort((a,b)=>b.photos.length-a.photos.length),views.Personnes),...growSection(),...(U.length?[el('h2',{textContent:`À nommer · ${plural(U.length,'groupe')}`}),note('Ouvre un groupe pour dire qui c’est. Tu peux laisser les inconnus.'),faces(U,views.Personnes)]:[]))},

@@ -122,7 +122,7 @@ async def main():
         print("--- Pages")
         status, lib = await get(PAGE + "/api/library")
         check("carte, musiques et portraits envoyés au téléphone", len(lib["spots"]) == 30 and lib["music"] == [["a/b.mp3", "Chanson"]] and len(lib["growing"]) == 2 and lib["growing"][0]["years"][0][2] == "4 ans", lib["growing"])
-        for page in ("play.js", "play.css", "leaflet.js", "leaflet.css"):
+        for page in ("play.js", "play.css", "memories.js", "memories.css", "leaflet.js", "leaflet.css"):
             check(f"{page} servi", (await get(f"{PAGE}/{page}"))[0] == 200)
         status, data = await get(f"{PAGE}/portrait/1/2020")
         check("portrait servi", status == 200 and data[:2] == b"\xff\xd8", status)

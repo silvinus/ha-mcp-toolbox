@@ -1,0 +1,3 @@
+.years{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(270px,100%),1fr));gap:12px;max-width:1300px}.years.near{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.year{display:flex;flex-direction:column}.tile.year img{aspect-ratio:4/3;object-position:50% 30%}.tile.year span{padding:9px 12px 11px}.year b{display:block;font-size:16px}.year small{display:block;font-size:13px;color:var(--dim)}.near .year b{font-size:14px}
+h2.when{margin:0;min-width:min(230px,45vw);text-align:center}

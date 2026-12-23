@@ -1,5 +1,10 @@
 # Journal
 
+## 0.8.3
+
+- Onglet « Souvenirs » plus clair : la date en titre avec des flèches pour changer de jour, une carte par année (prénoms, lieu, nombre de photos), puis les 3 jours avant et après.
+- « +1 » sur une photo devient « 2 semblables ».
+
 ## 0.8.2
 
 - Onglet « Films » : les films de l’année ne sont plus cachés en bas des suggestions.
