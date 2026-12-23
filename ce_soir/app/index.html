@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ce soir</title>
+<style>
+:root{--bg:#14171c;--card:#1e232b;--line:#2e3540;--text:#e8ebf0;--dim:#9aa4b2;--accent:#6ea8ff;--ok:#27c48b;--warn:#ffb020}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 system-ui,sans-serif}[hidden]{display:none!important}
+header{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line);padding:6px 12px 0}
+nav{display:flex;gap:2px;overflow-x:auto;scrollbar-width:none}nav button{background:none;border:0;border-bottom:3px solid transparent;color:var(--dim);padding:12px;font:inherit;cursor:pointer;white-space:nowrap}
+nav button[aria-selected=true]{color:var(--text);border-color:var(--accent)}
+main{padding:12px;max-width:1100px;margin:auto}.dim{color:var(--dim)}h2{font-size:18px;margin:0}
+.btn{background:var(--card);border:1px solid var(--line);color:inherit;border-radius:10px;padding:10px 14px;min-height:44px;font:inherit;cursor:pointer}
+.btn[aria-pressed=true]{border-color:var(--accent);background:#6ea8ff2b}.btn.main{background:var(--accent);border-color:var(--accent);color:#0b1220;font-weight:600}.btn:disabled{opacity:.5}
+.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:4px 0 14px}.gap{flex:1}
+input{padding:11px 12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:inherit;font:16px system-ui;width:100%}
+.pick{display:grid;grid-template-columns:150px 1fr;gap:14px;background:var(--card);border-radius:14px;padding:12px;margin-bottom:12px}
+.pick img,.pick .none{width:100%;aspect-ratio:2/3;object-fit:cover;border-radius:8px;background:var(--line)}
+.pick p{margin:8px 0}.tags{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}.tag{border:1px solid var(--line);border-radius:20px;padding:1px 10px;font-size:13px}.tag.on{background:var(--ok);border-color:var(--ok);color:#0b1220;font-weight:600}.tag.off{border-color:var(--warn);color:var(--warn)}
+.acts{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:8px;margin-top:10px}.acts .btn{background:var(--bg);padding:8px}
+.text{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;cursor:pointer}.text.open{display:block}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px;margin-top:12px}.mini{background:var(--card);border-radius:10px;overflow:hidden;font-size:13px;display:flex;flex-direction:column}.mini img,.mini .none{width:100%;aspect-ratio:2/3;object-fit:cover;background:var(--line)}.mini div{padding:8px;flex:1}.mini .btn{border:0;border-top:1px solid var(--line);border-radius:0}
+.box{background:var(--card);border-radius:14px;padding:16px}.box ol{padding-left:20px}
+footer{padding:20px 12px calc(20px + env(safe-area-inset-bottom));text-align:center;font-size:12px;color:var(--dim)}footer img{height:10px;margin-right:6px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media(max-width:560px){.pick{grid-template-columns:96px 1fr;gap:12px}.pick .acts,.pick .more{grid-column:1/-1}.acts{grid-template-columns:1fr 1fr;margin-top:0}.more p{margin:0}}
+</style>
+</head>
+<body>
+<header><nav role="tablist" id="tabs"></nav></header>
+<main id="page" aria-live="polite"></main>
+<footer><a href="https://www.themoviedb.org" target="_blank" rel="noopener noreferrer"><img alt="TMDB" src="https://www.themoviedb.org/assets/2/v4/logos/v2/blue_short-8e7b30f73a4020692ccca9c88bafe5dcb6f8a62a4c6bc55cd9ba82bb2cd95f6c.svg"></a>This product uses the TMDB API but is not endorsed or certified by TMDB. Disponibilités : JustWatch.</footer>
+<script>
+const $ = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(k => k != null)); return e; };
+const page = document.getElementById('page'), tabs = document.getElementById('tabs');
+const TABS = {picks: 'Propositions', later: 'À voir', tastes: 'Mes goûts'};
+const want = Object.assign({kind: 'movie', family: false, short: false}, JSON.parse(localStorage.getItem('ce-soir') || '{}'));
+let tab = 'picks', turn = 0, cards = null;
+
+async function api(path, body) {
+  const r = await fetch(path, body ? {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Ce-Soir': '1'}, body: JSON.stringify(body)} : {});
+  const data = await r.json().catch(() => ({error: "L'app ne répond pas."}));
+  if (!r.ok) throw new Error(data.error || "L'app ne répond pas.");
+  return data;
+}
+function trouble(e) {
+  if (e.message !== 'cle' && e.message !== 'cle_refusee') return $('div', {className: 'box'}, e.message);
+  return $('div', {className: 'box'}, $('h2', {textContent: e.message === 'cle' ? 'Il manque la clé TMDB' : 'TMDB refuse cette clé'}),
+    $('ol', {}, ...['Paramètres > Apps > Ce soir > Configuration', 'Colle la clé dans « tmdb_key », puis Enregistrer', "Redémarre l'app (onglet Informations)"].map(t => $('li', {textContent: t}))));
+}
+const poster = (p, size) => p ? $('img', {src: `https://image.tmdb.org/t/p/${size}${p}`, alt: '', loading: 'lazy', referrerPolicy: 'no-referrer'}) : $('div', {className: 'none'});
+const time = m => m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}` : `${m} min`;
+
+function pick(c, acts) {
+  const facts = [c.year, c.minutes && (c.kind === 'tv' ? `épisodes de ${time(c.minutes)}` : time(c.minutes)), c.seasons && `${c.seasons} saison${c.seasons > 1 ? 's' : ''}`,
+    c.note && `★ ${String(c.note).replace('.', ',')}`, c.age && (c.age === 'U' || c.age === 'TP' ? 'tous publics' : `dès ${c.age} ans`)].filter(Boolean).join(' · ');
+  const text = $('p', {className: 'text', textContent: c.text || 'Pas de résumé en français.', onclick: () => text.classList.toggle('open')});
+  const box = $('article', {className: 'pick'}, poster(c.poster, 'w342'),
+    $('div', {}, $('h2', {textContent: c.title}), $('div', {className: 'dim', textContent: facts}),
+      $('div', {className: 'tags'}, ...(c.on.length ? c.on.map(p => $('span', {className: 'tag on', textContent: p})) : [$('span', {className: 'tag off', textContent: 'Plus dans tes abonnements'})]), ...c.genres.map(g => $('span', {className: 'tag', textContent: g}))),
+      c.why && $('div', {className: 'dim', textContent: `Parce que tu as aimé « ${c.why} »`})),
+    $('div', {className: 'more'}, text));
+  const bar = $('div', {className: 'acts'}, ...acts.map(([label, verdict]) => $('button', {className: 'btn', textContent: label, onclick: async () => {
+    bar.querySelectorAll('button').forEach(b => b.disabled = true);
+    try {
+      await api('api/opinion', {key: c.key, verdict});
+      if (cards) cards = cards.filter(x => x.key !== c.key);
+      box.replaceWith($('div', {className: 'box dim', style: 'margin-bottom:12px', textContent: `${c.title} : ${verdict === null ? 'retiré de la liste' : `noté « ${label} »`}`}));
+    } catch (e) { bar.querySelectorAll('button').forEach(b => b.disabled = false); bar.append(trouble(e)); }
+  }})));
+  box.append(bar);
+  if (matchMedia('(min-width:561px)').matches) box.children[1].append(box.querySelector('.more'), bar);
+  return box;
+}
+
+const views = {
+  async picks(mine) {
+    const list = $('div');
+    const load = async again => {
+      const me = ++turn;
+      if (again || !cards) {
+        list.replaceChildren($('p', {className: 'dim', textContent: 'Je cherche…'}));
+        try { const found = await api(`api/picks?kind=${want.kind}&family=${+want.family}&short=${+want.short}`); if (me !== turn) return; cards = found; }
+        catch (e) { if (me === turn) list.replaceChildren(trouble(e)); return; }
+      }
+      list.replaceChildren(...(cards.length ? cards.map(c => pick(c, [['À voir', 'later'], ["J'ai aimé", 'like'], ['Déjà vu', 'seen'], ['Pas pour moi', 'no']])) : [$('div', {className: 'box', textContent: 'Rien ne correspond. Enlève un filtre et réessaie.'})]));
+    };
+    const toggle = (label, on, change) => $('button', {className: 'btn', textContent: label, ariaPressed: String(on), onclick: () => { change(); localStorage.setItem('ce-soir', JSON.stringify(want)); cards = null; show(); }});
+    page.replaceChildren($('div', {className: 'bar'},
+      toggle('Films', want.kind === 'movie', () => want.kind = 'movie'), toggle('Séries', want.kind === 'tv', () => want.kind = 'tv'),
+      toggle('En famille', want.family, () => want.family = !want.family), toggle('Court', want.short, () => want.short = !want.short),
+      $('span', {className: 'gap'}), $('button', {className: 'btn main', textContent: "D'autres idées", onclick: () => load(true)})), list);
+    await load(false);
+  },
+  async later(mine) {
+    const found = await api('api/list?verdict=later'); if (mine !== turn) return;
+    page.replaceChildren(...(found.length ? found.map(c => pick(c, [["J'ai aimé", 'like'], ['Déjà vu', 'seen'], ['Pas pour moi', 'no'], ['Retirer', null]])) : [$('div', {className: 'box', textContent: 'Ta liste est vide. Appuie sur « À voir » sous une proposition.'})]));
+  },
+  async tastes(mine) {
+    const field = $('input', {type: 'search', placeholder: 'Un film ou une série que tu as aimé', ariaLabel: 'Chercher un titre'}), found = $('div', {className: 'grid'}), all = $('div');
+    let wait, last = 0;
+    const mini = (r, label, verdict, after) => { const b = $('button', {className: 'btn', textContent: label, disabled: r.verdict === verdict && verdict !== null, onclick: async () => { b.disabled = true; try { await api('api/opinion', {key: r.key, verdict}); after(b); refresh(); } catch (e) { b.disabled = false; all.prepend(trouble(e)); } }}); return $('div', {className: 'mini'}, poster(r.poster, 'w185'), $('div', {textContent: `${r.title}${r.year ? ` (${r.year})` : ''}`}), b); };
+    const refresh = async () => {
+      const [like, no] = await Promise.all(['like', 'no'].map(v => api('api/list?verdict=' + v))); if (mine !== turn) return;
+      const part = (title, rows) => rows.length ? [$('h2', {textContent: `${title} (${rows.length})`, style: 'margin-top:24px'}), $('div', {className: 'grid'}, ...rows.map(r => mini(r, 'Retirer', null, () => {})))] : [];
+      all.replaceChildren(...part("J'ai aimé", like), ...part('Pas pour moi', no));
+    };
+    field.oninput = () => { clearTimeout(wait); wait = setTimeout(async () => { const me = ++last; try { const rows = await api('api/search?q=' + encodeURIComponent(field.value)); if (me === last) found.replaceChildren(...rows.map(r => mini(r, "J'ai aimé", 'like', b => b.textContent = 'Ajouté'))); } catch (e) { found.replaceChildren(trouble(e)); } }, 350); };
+    page.replaceChildren($('p', {className: 'dim', textContent: 'Ajoute une dizaine de titres que tu as aimés : les propositions deviendront vite meilleures.'}), field, found, all);
+    await refresh();
+  },
+};
+async function show() {
+  const mine = ++turn;
+  tabs.replaceChildren(...Object.entries(TABS).map(([id, label]) => $('button', {role: 'tab', textContent: label, ariaSelected: String(id === tab), onclick: () => { tab = id; page.replaceChildren($('p', {className: 'dim', textContent: 'Chargement…'})); show(); }})));
+  try { await views[tab](mine); } catch (e) { if (mine === turn) page.replaceChildren(trouble(e)); }
+}
+show();
+</script>
+</body>
+</html>
