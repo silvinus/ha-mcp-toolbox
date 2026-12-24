@@ -159,7 +159,7 @@ class App:
         pc = self.pc_seen is not None and now - self.pc_seen < PC_ALIVE_S
         return {
             **counts, "nas": self.nas_online, "nas_configured": self.nas.configured, "nas_seen": self.nas_seen,
-            "nas_error": self.nas_error, "pc": pc, "pc_configured": bool(self.opt.get("pc_token")), "pc_seen": self.pc_seen,
+            "nas_error": self.nas_error, "nas_listed": self.listed_ok, "pc": pc, "pc_configured": bool(self.opt.get("pc_token")), "pc_seen": self.pc_seen,
             "pc_job": self.pc_job if pc else None, "agent": self.agent, "up_to_date": bool(self.listed) and not (counts["to_send"] or counts["to_sort"]),
             "sorted_at": snapshot.stat().st_mtime if snapshot.exists() else None, "listed_at": self.listed or None, "nas_status": self.nas_status,
             "free": shutil.disk_usage(ROOT).free, "tv": self.tv,
@@ -856,11 +856,13 @@ class App:
         events = [{"id": int(e["id"]), "kind": str(e["kind"]), "title": str(e["title"])[:80], "message": str(e["message"])[:250]} for e in data["events"][-30:]]
         if any(e["kind"] not in EVENTS for e in events):
             raise web.HTTPBadRequest(text="unknown kind of event")
-        cloud = {k: float(v) if k in ("checked", "copied") else int(v) for k, v in data["cloud"].items() if k in ("busy", "done", "total", "failed", "checked", "copied")}
+        cloud = {k: float(v) if k in ("checked", "copied") else int(v) for k, v in data["cloud"].items() if k in ("busy", "done", "total", "failed", "checked", "copied", "waiting")}
         if self.agent is not None:
             last = max((e["id"] for e in self.agent["events"]), default=0)
             self.news += [e for e in events if e["id"] > last and time.time() - e["id"] / 1000 < OLD_NEWS_S]
-        self.agent = {"events": events, "problems": [str(p)[:250] for p in data["problems"][:10]], "cloud": cloud}
+        check = {k: str(v)[:250] if k == "problem" else int(v) for k, v in data.get("nas", {}).items()
+                 if v is not None and k in ("busy", "due", "last", "files", "reread", "bytes", "problem")}
+        self.agent = {"events": events, "problems": [str(p)[:250] for p in data["problems"][:10]], "cloud": cloud, "check": check}
         partial = self.report_file.with_suffix(".partial")
         partial.write_text(json.dumps(self.agent, ensure_ascii=False), encoding="utf-8")
         partial.replace(self.report_file)

@@ -388,6 +388,23 @@ async def main():
         await report([one], relist=True)
         check("copie finie = NAS relu tout de suite", app.listed_ok is False)
         check("genre inconnu refusé", (await report([{**one, "kind": "x"}]))[0] == 400)
+
+        from sensors import nas_work
+        app.nas_online = True
+        await report([one])
+        app.listed_ok = True
+        base = app.state()
+        base["to_send"] = 0
+        work_of = lambda cloud=None, check=None, **more: nas_work({**base, "agent": {"cloud": cloud or {}, "check": check or {}}, **more})
+        check("rien à faire = NAS inutile", work_of() is None)
+        check("photos du PC en attente", work_of({"waiting": 3}) == "3 photos à copier")
+        check("photo déposée sur le Pi en attente", work_of(to_send=1) == "1 photo à copier")
+        check("copie en cours", work_of({"busy": 1, "done": 4, "total": 4}) == "1 photo à copier")
+        check("contrôle à faire, puis en cours", work_of(None, {"due": 1}) == "Contrôle à faire" and work_of(None, {"busy": 1, "due": 1}) == "Contrôle en cours")
+        check("dossiers à relire après une copie", work_of(nas_listed=False) == "Lecture des dossiers" and work_of(nas_listed=False, nas=False) is None)
+        check("PC éteint = rien ne s'allume", work_of({"waiting": 3}, {"due": 1}, pc=False, to_send=5) is None)
+        _, _, topics = await report([one], nas={"busy": False, "due": False, "last": 1798000000.0, "files": 12, "reread": 2, "bytes": 5e9, "problem": None})
+        check("contrôle publié", topics["phototheque/nas_controle/state"].startswith("2026-12-") and json.loads(topics["phototheque/nas_controle/attributes"]) == {"fichiers": 12, "relus": 2, "go_relus": 5.0, "probleme": None}, topics)
         app.pc_job = "Tri : 50/200"
         value = {e[2]: e[4] for e in entities(app.state(), {})}
         check("avancement du tri", value["agent_progression"] == 25, value)

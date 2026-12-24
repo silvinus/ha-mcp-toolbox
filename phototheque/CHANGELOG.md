@@ -1,5 +1,10 @@
 # Journal
 
+## 0.9.0
+
+- L'app dit à Home Assistant si le NAS a du travail (photos à copier, contrôle à faire) : une automatisation peut alors l'allumer, puis l'éteindre. Rien n'est demandé quand le PC est éteint.
+- Date et résultat du dernier contrôle du NAS, fait par le PC : noms et tailles de tous les fichiers, et une partie relue en entier.
+
 ## 0.8.6
 
 - La recherche avec des mots ne se charge plus s'il reste moins de 1,2 Go de mémoire : avec 800 Mo, elle pouvait figer tout le Pi. Les prénoms, les mois, les années et les photos semblables marchent toujours.

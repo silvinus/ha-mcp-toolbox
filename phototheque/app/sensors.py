@@ -55,6 +55,32 @@ def _agent(state):
     ]
 
 
+def nas_work(state):
+    """What the NAS is needed for, None when it can be off. Nothing without the PC, which does the copies and the check."""
+    if not state["pc"]:
+        return None
+    report = state.get("agent") or {}
+    cloud, check = report.get("cloud", {}), report.get("check", {})
+    count = state["to_send"] + (max(cloud.get("total", 0) - cloud.get("done", 0), 1) if cloud.get("busy") else cloud.get("waiting", 0))
+    if count:
+        return f"{count} photo{'s' if count > 1 else ''} à copier"
+    if check.get("busy"):
+        return "Contrôle en cours"
+    if check.get("due"):
+        return "Contrôle à faire"
+    return "Lecture des dossiers" if state["nas"] and not state["nas_listed"] else None
+
+
+def _nas_work(state):
+    work, check = nas_work(state), (state.get("agent") or {}).get("check", {})
+    result = {"fichiers": check.get("files"), "relus": check.get("reread"), "go_relus": round(check.get("bytes", 0) / GB, 1), "probleme": check.get("problem")}
+    return [
+        (NAS, "binary_sensor", "travail_nas", "Travail en attente", "ON" if work else "OFF", {"icon": "mdi:tray-full"}),
+        (NAS, "sensor", "travail_nas_detail", "Travail", work or ("Aucun" if state["pc"] else "PC éteint"), {"icon": "mdi:tray-full"}),
+        (NAS, "sensor", "nas_controle", "Dernier contrôle", _time(check.get("last")), {"device_class": "timestamp", "attributes": result}),
+    ]
+
+
 def _memories(state):
     found = state.get("memories") or {}
     return [
@@ -86,6 +112,7 @@ def entities(state, nas):
         (LIBRARY, "binary_sensor", "agent", "Agent de tri", "ON" if state["pc"] else "OFF", {"device_class": "connectivity"}),
         (LIBRARY, "sensor", "agent_tache", "Tâche de l'agent", (state["pc_job"] or "Au repos") if state["pc"] else "PC éteint", {"icon": "mdi:cog-sync"}),
         *_agent(state),
+        *_nas_work(state),
         *_memories(state),
         (LIBRARY, "sensor", "agent_vu", "Agent vu le", _time(state["pc_seen"]), {"device_class": "timestamp"}),
         (LIBRARY, "sensor", "dernier_tri", "Dernier tri", _time(state["sorted_at"]), {"device_class": "timestamp"}),

@@ -46,6 +46,10 @@ Installation : copier le dossier dans `/config/custom_components`, redémarrer H
 | `lan_url` | Adresse de l'app sur le réseau local, pour la TV : `http://<ip du Pi>:8098` |
 | `drop_folder` | Dossier du NAS qui reçoit les photos déposées |
 
+## Allumer le NAS seulement quand il sert
+
+`binary_sensor.phototheque_travail_nas` est allumé quand le PC est là et que le NAS a quelque chose à faire ; `sensor.phototheque_travail_nas_detail` dit quoi. Une automatisation peut allumer le NAS, attendre que le capteur s'éteigne, puis demander l'arrêt propre. `sensor.nas_controle` donne la date du dernier contrôle, son résultat est dans ses attributs.
+
 ## Accès au NAS
 
 1. Copier `nas/photos-gate` sur le NAS et le rendre exécutable.
