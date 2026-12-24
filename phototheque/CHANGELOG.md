@@ -1,5 +1,9 @@
 # Journal
 
+## 0.9.5
+
+- Le clavier du téléphone ne s'ouvre plus tout seul en choisissant où ranger une photo.
+
 ## 0.9.4
 
 - La croix d'une photo propose tout de suite où la ranger : une autre personne, un autre album (ou un nouveau), un autre lieu, ou plus tard. « Aucun groupe » la sort pour de bon : elle n'est plus proposée.
