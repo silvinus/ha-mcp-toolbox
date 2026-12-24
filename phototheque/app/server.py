@@ -323,7 +323,7 @@ class App:
     def build_library(self, missing):
         """Compact description of the sorted photos, compressed once and served as is."""
         file = ROOT / "snapshot.db"
-        photos, people, index, check, dark, undo, stories, junk, thrown, spots, music = [], [], {}, [], [], None, [], {}, [], [], []
+        photos, people, index, check, dark, undo, stories, junk, thrown, spots, music, outs = [], [], {}, [], [], None, [], {}, [], [], [], []
         if file.exists():
             with closing(sqlite3.connect(f"file:{file.as_posix()}?mode=ro", uri=True)) as db:
                 for sha1, path, taken, sure, album, place, group, best, black in db.execute(
@@ -356,10 +356,12 @@ class App:
                     thrown = [[r[0], r[1], r[2]] for r in db.execute("SELECT sha1, taken_at, path FROM bin ORDER BY taken_at, path") if r[0] not in index]
                 if quiz.has(db, "spots"):
                     spots = [[index[r[0]], r[1], r[2]] for r in db.execute("SELECT sha1, lat, lon FROM spots") if r[0] in index]
+                if quiz.has(db, "outs"):
+                    outs = [[index[r[0]], r[1], r[2]] for r in db.execute("SELECT sha1, what, was FROM outs ORDER BY what, sha1, was") if r[0] in index]
                 if quiz.has(db, "music"):
                     music = [list(r) for r in db.execute("SELECT path, title FROM music ORDER BY title")]
                 undo = next(({"edit": r[0], "label": r[1]} for r in db.execute("SELECT id, label FROM last_edit")), None)
-        raw = json.dumps({"photos": photos, "people": people, "check": check, "dark": dark, "undo": undo, "stories": stories, "junk": junk, "bin": thrown, "spots": spots, "music": music,
+        raw = json.dumps({"photos": photos, "people": people, "check": check, "dark": dark, "undo": undo, "stories": stories, "junk": junk, "bin": thrown, "spots": spots, "music": music, "outs": outs,
                           "growing": [{**g, "years": [[y["year"], index[y["sha1"]], y["text"]] for y in g["years"] if y["sha1"] in index]} for g in (quiz.growing(file) if file.exists() else [])]}, ensure_ascii=False).encode()
         return gzip.compress(raw, 5), f'"{hashlib.sha1(raw).hexdigest()}"'
 

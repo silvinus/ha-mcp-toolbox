@@ -166,6 +166,12 @@ async def main():
         for n in (4, 5):
             status, answer = await post("/api/edits", {"kind": "move", "ref": "f12", "to": "p3", "photos": [h(n)], "out": True})
         check("rangées chez quelqu'un d'autre", status == 200 and len(answer["edits"]) == 5 and answer["edits"][-1]["photos"] == [h(4), h(5)], answer)
+        check("« aucun groupe » accepté", (await post("/api/edits", {"kind": "out", "what": "none:person", "photos": [h(8)], "out": True}))[0] == 200)
+        for n in (6, 7):
+            status, answer = await post("/api/edits", {"kind": "put", "what": "album", "to": " Mer ", "photos": [h(n)]})
+        check("rangées dans un autre album", status == 200 and answer["edits"][-1]["photos"] == [h(6), h(7)] and answer["edits"][-1]["to"] == "Mer", answer)
+        wrong = [(await post("/api/edits", {"kind": "put", "what": "album", "to": "Mer", "photos": [h(1)], **b}))[0] for b in ({"to": " "}, {"to": 3}, {"what": "date"}, {"photos": []}, {"to": "x" * 501})]
+        check("rangements mal formés refusés", wrong == [400] * 5, wrong)
         refused = [(await post("/api/edits", b))[0] for b in ({"kind": "out", "what": "photos", "photos": [h(1)], "out": True}, {"kind": "out", "what": "album", "photos": [], "out": True}, {"kind": "out", "what": "album", "photos": [h(1)], "out": 1},
             {"kind": "out", "what": "grow", "photos": [h(1)], "out": True}, {"kind": "move", "ref": "f12", "to": "Rose", "photos": [h(1)], "out": True}, {"kind": "move", "ref": "f12", "to": "p3", "photos": ["x"], "out": True})]
         check("demandes mal formées refusées", refused == [400] * 6, refused)

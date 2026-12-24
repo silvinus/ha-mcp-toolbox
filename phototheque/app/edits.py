@@ -88,9 +88,14 @@ def checked(request):
         return kind, {"ref": _ref(request["ref"]), "to": _ref(request["to"]), "photos": photos, "out": request["out"]}
     if kind == "out":  # out of an album, a place, a date, or of the portraits of a person
         photos, what = list(dict.fromkeys(_photo(s) for s in request["photos"])), request["what"]
-        if not 1 <= len(photos) <= MAX_PHOTOS or what not in ("album", "place", "date", "grow") or type(request["out"]) is not bool:
+        if not 1 <= len(photos) <= MAX_PHOTOS or what not in ("album", "place", "date", "grow", "none:person", "none:album", "none:place") or type(request["out"]) is not bool:
             raise ValueError("out")
         return kind, {"what": what, "photos": photos, "out": request["out"], **({"ref": _ref(request["ref"])} if what == "grow" else {})}
+    if kind == "put":  # in another album, or at another place
+        photos, name = list(dict.fromkeys(_photo(s) for s in request["photos"])), request["to"]
+        if not 1 <= len(photos) <= MAX_PHOTOS or request["what"] not in ("album", "place") or not isinstance(name, str) or not name.strip() or len(name) > 500:
+            raise ValueError("put")
+        return kind, {"what": request["what"], "to": name.strip(), "photos": photos}
     if kind == "undo":
         return kind, {"edit": int(request["edit"]), "label": str(request["label"])[:200]}
     raise ValueError("kind")
@@ -114,7 +119,7 @@ class Edits:
                 if kind == "answers" and before["ref"] == body["ref"] and len(before["answers"]) < MAX_PHOTOS:
                     before["answers"].update(body["answers"])
                     return self._update(last["seq"], before)
-            if last and last["state"] == "waiting" and last["kind"] == kind and kind in ("out", "move"):
+            if last and last["state"] == "waiting" and last["kind"] == kind and kind in ("out", "move", "put"):
                 before = json.loads(last["body"])
                 if {**before, "photos": 0} == {**body, "photos": 0} and len(before["photos"]) + len(body["photos"]) <= MAX_PHOTOS:
                     before["photos"] = list(dict.fromkeys(before["photos"] + body["photos"]))

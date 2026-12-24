@@ -1,5 +1,11 @@
 # Journal
 
+## 0.9.4
+
+- La croix d'une photo propose tout de suite où la ranger : une autre personne, un autre album (ou un nouveau), un autre lieu, ou plus tard. « Aucun groupe » la sort pour de bon : elle n'est plus proposée.
+- En plein écran, le crayon peut aussi ajouter une personne, un album ou un lieu.
+- Les photos sorties d'un groupe se retrouvent dans « À trier », pour les ranger plus tard.
+
 ## 0.9.3
 
 - Une petite croix sur chaque photo des groupes (personnes, une photo par an, albums, lieux, dates, favoris) la sort du groupe, avec « Annuler ».

@@ -3,3 +3,4 @@
 #toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:30;display:flex;gap:12px;align-items:center;width:max-content;max-width:calc(100vw - 24px);background:#2b323d;color:#fff;border:1px solid #fff3;border-radius:12px;padding:8px 8px 8px 16px;box-shadow:0 6px 24px #000a}
 .fixes{display:grid;gap:8px;margin:10px 0}.fixes .btn{min-height:48px;text-align:left}#sheet .fixpic{display:block;max-width:100%;max-height:34dvh;margin:auto;border-radius:8px}
 #sheet .people{grid-template-columns:repeat(auto-fill,minmax(92px,1fr));max-height:none;margin-top:10px}#sheet .people img{padding:6px}#toast .btn{white-space:nowrap;padding:9px 12px}
+.fixes .goto{display:flex;gap:12px;align-items:center;padding:6px 12px 6px 6px}.goto img{width:44px;height:44px;object-fit:cover;border-radius:6px;flex:none}.goto span{overflow-wrap:anywhere}#sheet .seek{width:100%;margin-top:10px}#sheet .people .tile{min-width:0}
