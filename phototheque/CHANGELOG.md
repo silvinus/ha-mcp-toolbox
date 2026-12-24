@@ -1,5 +1,12 @@
 # Journal
 
+## 0.9.3
+
+- Une petite croix sur chaque photo des groupes (personnes, une photo par an, albums, lieux, dates, favoris) la sort du groupe, avec « Annuler ».
+- « C'est… » : range la photo chez la bonne personne, son visage compris.
+- En plein écran, le crayon corrige une photo d'où qu'elle vienne : personne, album, lieu ou date.
+- « Ce n'est pas cette personne » enlève vraiment la photo, même quand le PC avait reconnu son visage.
+
 ## 0.9.2
 
 - L'onglet « Souvenirs » et l'ajout de photos à un album marchent de nouveau (cassés par la 0.9.1).

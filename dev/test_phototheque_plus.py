@@ -122,7 +122,10 @@ async def main():
         print("--- Pages")
         status, lib = await get(PAGE + "/api/library")
         check("carte, musiques et portraits envoyés au téléphone", len(lib["spots"]) == 30 and lib["music"] == [["a/b.mp3", "Chanson"]] and len(lib["growing"]) == 2 and lib["growing"][0]["years"][0][2] == "4 ans", lib["growing"])
-        for page in ("play.js", "play.css", "memories.js", "memories.css", "leaflet.js", "leaflet.css"):
+        import re
+        wanted = re.findall(r'(?:src|href)="([\w.]+\.(?:js|css))"', (await get(PAGE + "/"))[1].decode())
+        check("tous les fichiers de la page sont connus", len(wanted) >= 11, wanted)
+        for page in (*wanted, "leaflet.js", "leaflet.css"):
             check(f"{page} servi", (await get(f"{PAGE}/{page}"))[0] == 200)
         status, data = await get(f"{PAGE}/portrait/1/2020")
         check("portrait servi", status == 200 and data[:2] == b"\xff\xd8", status)
@@ -151,6 +154,23 @@ async def main():
         check("un long tri n'attend pas indéfiniment", len(app.edits.take()) == 1)
         app.edits.done([(app.edits.list()[0]["id"], None)])
         check("bibliothèque demandée à plusieurs en même temps", len({len(l[1]["photos"]) for l in [app.changed()] and await asyncio.gather(*[get(PAGE + "/api/library") for _ in range(4)])}) == 1 and app.library)
+
+        print("--- Corrections")
+        for one in app.edits.list():
+            app.edits.db.execute("DELETE FROM edits")
+        app.edits.db.commit()
+        for body in ({"what": "album", "photos": [h(1)], "out": True}, {"what": "album", "photos": [h(2)], "out": True}, {"what": "album", "photos": [h(1)], "out": False}, {"what": "date", "photos": [h(3)], "out": True},
+                     {"what": "grow", "photos": [h(3)], "out": True, "ref": "f12"}):
+            status, answer = await post("/api/edits", {"kind": "out", **body})
+        check("sorties d'un groupe, réunies dans l'ordre", [(e["what"], e["out"], len(e["photos"])) for e in answer["edits"]] == [("album", True, 2), ("album", False, 1), ("date", True, 1), ("grow", True, 1)], answer)
+        for n in (4, 5):
+            status, answer = await post("/api/edits", {"kind": "move", "ref": "f12", "to": "p3", "photos": [h(n)], "out": True})
+        check("rangées chez quelqu'un d'autre", status == 200 and len(answer["edits"]) == 5 and answer["edits"][-1]["photos"] == [h(4), h(5)], answer)
+        refused = [(await post("/api/edits", b))[0] for b in ({"kind": "out", "what": "photos", "photos": [h(1)], "out": True}, {"kind": "out", "what": "album", "photos": [], "out": True}, {"kind": "out", "what": "album", "photos": [h(1)], "out": 1},
+            {"kind": "out", "what": "grow", "photos": [h(1)], "out": True}, {"kind": "move", "ref": "f12", "to": "Rose", "photos": [h(1)], "out": True}, {"kind": "move", "ref": "f12", "to": "p3", "photos": ["x"], "out": True})]
+        check("demandes mal formées refusées", refused == [400] * 6, refused)
+        app.edits.db.execute("DELETE FROM edits")
+        app.edits.db.commit()
 
         print("--- Favoris")
         check("cœur ajouté deux fois, gardé une fois", (await post("/api/favorite", {"photo": h(1), "on": True}))[0] == 200 and (await post("/api/favorite", {"photo": h(1), "on": True}))[1]["favorites"] == [h(1)])

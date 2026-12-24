@@ -5,7 +5,7 @@ const again=()=>views[tab]();
 function paintHeart(p){const on=hearts.has(p.s),b=$('heart');b.textContent=on?'♥':'♡';b.ariaPressed=on;b.ariaLabel=on?'Retirer des favoris':'Ajouter aux favoris'}
 async function toggleHeart(p){const on=!hearts.has(p.s);on?hearts.add(p.s):hearts.delete(p.s);paintHeart(p);try{S.favorites=(await call('api/favorite',{photo:p.s,on})).favorites;loadHearts()}catch(e){on?hearts.delete(p.s):hearts.add(p.s);$('cap').textContent='Favori non enregistré : '+e.message}if(set[at]===p)paintHeart(p)}
 function favorites(){const of=new Map(P.map(p=>[p.s,p])),ps=[...hearts].map(s=>of.get(s)).filter(Boolean);
- main.replaceChildren(...(ps.length?[el('div',{className:'bar'},...actions(ps)),grid(ps)]:[note('Pas encore de favoris. Ouvre une photo et touche le cœur en haut à droite.')]))}
+ main.replaceChildren(...(ps.length?[el('div',{className:'bar'},...actions(ps)),grid(ps,null,()=>[FIX.heart()])]:[note('Pas encore de favoris. Ouvre une photo et touche le cœur en haut à droite.')]))}
 async function similar(p){const back=again;main.replaceChildren(el('div',{className:'bar'},button('← Retour',back)),note('Je cherche les photos qui lui ressemblent…'));scrollTo(0,0);
  try{const of=new Map(P.map(q=>[q.s,q])),ps=(await call('api/similar/'+p.s)).map(s=>of.get(s)).filter(Boolean);
   const one=el('button',{className:'tile one',ariaLabel:'La photo de départ',onclick:()=>view([p],0)},el('img',{src:'thumb/'+p.s,alt:''}));
@@ -13,10 +13,12 @@ async function similar(p){const back=again;main.replaceChildren(el('div',{classN
 
 // ----- one person through the years -----
 const growOf=g=>(J.growing||[]).find(x=>x.person===g.id);
-const growPhotos=g=>g.years.filter(([,i])=>P.includes(A[i])).map(([year,i,text])=>({p:A[i],caption:[year,text].filter(Boolean).join(' · '),own:1,x:.5,y:.4,src:`portrait/${g.person}/${year}?v=${A[i].s}`}));
-function growing(g,back){const l=growPhotos(g),name=g.name,story={title:name,flat:true,byYear:true,key:'grow:'+g.person,cover:l[0].p,first:l[0].p.t.slice(0,10),last:l.at(-1).p.t.slice(0,10),photos:l};
- main.replaceChildren(el('div',{className:'bar'},button('← Retour',back),button('▶ Diaporama',()=>film(story),'main'),button('📺 Sur la TV',e=>showOnTv(e.target,{show:'growing',person:g.person}))),el('h2',{textContent:`${name} au fil des années`}),note('Une photo par an, choisie par le PC. Touche un portrait pour voir la photo entière.'),
-  el('div',{className:'grid covers'},...l.map(x=>el('button',{className:'tile',onclick:()=>view(l.map(y=>y.p),l.indexOf(x))},el('img',{src:x.src,loading:'lazy',alt:''}),el('span',{textContent:x.caption})))));scrollTo(0,0)}
+const growPhotos=g=>g.years.filter(([,i])=>P.includes(A[i])&&!noGrow.has(g.person+':'+A[i].s)&&(!G.some(x=>x.id===g.person)||G.find(x=>x.id===g.person).photos.includes(A[i]))).map(([year,i,text])=>({p:A[i],caption:[year,text].filter(Boolean).join(' · '),own:1,x:.5,y:.4,src:`portrait/${g.person}/${year}?v=${A[i].s}`}));
+let grown=null;function growRefresh(){if(!$('grow')||$('sheet')?.open||$('film')||$('show').open)return;const g=(J.growing||[]).find(x=>x.person===grown.person),y=scrollY;if(!g)return grown.back();growing(g,grown.back);scrollTo(0,y)}
+function growing(g,back){grown={person:g.person,back};const l=growPhotos(g),name=g.name;if(!l.length)return back();const 
+ story={title:name,flat:true,byYear:true,key:'grow:'+g.person,cover:l[0].p,first:l[0].p.t.slice(0,10),last:l.at(-1).p.t.slice(0,10),photos:l};
+ main.replaceChildren(el('div',{className:'bar'},button('← Retour',back),button('▶ Diaporama',()=>film(story),'main'),button('📺 Sur la TV',e=>showOnTv(e.target,{show:'growing',person:g.person}))),el('h2',{id:'grow',textContent:`${name} au fil des années`}),note('Une photo par an, choisie par le PC. Touche un portrait pour voir la photo entière, ou sa croix s’il y a une erreur.'),
+  el('div',{className:'grid covers'},...l.map(x=>crossed(el('button',{className:'tile',onclick:()=>view(l.map(y=>y.p),l.indexOf(x),null,{fixes:()=>growFixes(g),gone(){},back(){}})},el('img',{src:x.src,loading:'lazy',alt:''}),el('span',{textContent:x.caption})),()=>fixMenu(x.p,growFixes(g),{gone:growRefresh,back:growRefresh})))));scrollTo(0,0)}
 function growSection(){const l=(J.growing||[]).map(g=>({g,n:growPhotos(g)})).filter(x=>x.n.length>=3).sort((a,b)=>b.n.length-a.n.length);
  return l.length?[el('h2',{textContent:'Grandir · une photo par an'}),el('div',{className:'grid covers'},...l.map(({g,n})=>el('button',{className:'tile',onclick:()=>growing(g,views.Personnes)},el('img',{src:n[0].src,loading:'lazy',alt:''}),el('span',{textContent:`${g.name} · ${n[0].p.t.slice(0,4)} à ${n.at(-1).p.t.slice(0,4)}`}))))]:[]}
 
@@ -37,7 +39,7 @@ async function photoMap(){const shown=new Set(P),spots=(J.spots||[]).map(([i,lat
  const layer=L.layerGroup().addTo(map);
  const draw=()=>{layer.clearLayers();mapView=[map.getCenter(),map.getZoom()];const zoom=map.getZoom(),near=map.getBounds().pad(.3),cells=groupBy(spots.filter(x=>near.contains([x.lat,x.lon])),x=>{const q=map.project([x.lat,x.lon],zoom);return Math.floor(q.x/74)+':'+Math.floor(q.y/74)});
   for(const l of cells.values()){const ps=l.map(x=>x.p).sort((a,b)=>a.i-b.i),lat=l.reduce((n,x)=>n+x.lat,0)/l.length,lon=l.reduce((n,x)=>n+x.lon,0)/l.length;
-   L.marker([lat,lon],{title:plural(ps.length,'photo'),icon:L.divIcon({className:'pin',iconSize:[58,58],html:`<img src="thumb/${ps[ps.length>>1].s}" alt=""><b>${ps.length}</b>`})}).on('click',()=>{const places=[...new Set(ps.map(p=>p.place).filter(Boolean))];out.replaceChildren(el('div',{className:'bar'},...actions(ps)),el('h2',{textContent:[places.slice(0,2).join(', ')+(places.length>2?'…':''),plural(ps.length,'photo')].filter(Boolean).join(' · ')}),grid(ps));out.scrollIntoView({behavior:'smooth'})}).addTo(layer)}};
+   L.marker([lat,lon],{title:plural(ps.length,'photo'),icon:L.divIcon({className:'pin',iconSize:[58,58],html:`<img src="thumb/${ps[ps.length>>1].s}" alt=""><b>${ps.length}</b>`})}).on('click',()=>{const places=[...new Set(ps.map(p=>p.place).filter(Boolean))];out.replaceChildren(el('div',{className:'bar'},...actions(ps)),el('h2',{textContent:[places.slice(0,2).join(', ')+(places.length>2?'…':''),plural(ps.length,'photo')].filter(Boolean).join(' · ')}),grid(ps,null,p=>nowOf(p).place?[FIX.place(nowOf(p).place)]:[]));out.scrollIntoView({behavior:'smooth'})}).addTo(layer)}};
  map.on('moveend',draw);if(mapView)map.setView(...mapView);else map.fitBounds(spots.map(x=>[x.lat,x.lon]),{padding:[30,30]})}
 const mapButton=()=>(J.spots||[]).length?[el('div',{className:'bar'},button('🗺 Voir sur la carte',photoMap,'main'))]:[];
 

@@ -22,7 +22,7 @@ function memoriesTab(shift=0){
  const now=new Date,day=new Date(now.getFullYear(),now.getMonth(),now.getDate()+shift,12),useless=new Set([...N.values()].flat());
  const{same,around}=memoriesOf(P.filter(p=>p.sure&&!useless.has(p)),day),d=dm(day);
  // Coming back from a year finds the page where it was left.
- const open=(title,ps,label)=>{const top=scrollY;detail(title,ps,()=>{memoriesTab(shift);scrollTo(0,top)},label)};
+ const open=(title,ps,label)=>{const top=scrollY;detail(title,ps,()=>{memoriesTab(shift);scrollTo(0,top)},label,null,()=>[FIX.date()])};
  const go=(text,label,to)=>el('button',{className:'btn',textContent:text,ariaLabel:label,onclick:()=>memoriesTab(to)});
  const cards=(l,near)=>el('div',{className:'years'+(near?' near':'')},...l.map(([y,ps])=>yearCard(y,ps,day,near,open)));
  const all=[...same].reverse().flatMap(([,ps])=>ps);
