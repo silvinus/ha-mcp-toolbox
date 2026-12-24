@@ -80,6 +80,10 @@ Deux appareils créés par MQTT : **Photothèque** (synchronisation, photos en a
 
 `sensor.phototheque_souvenirs` compte les photos prises le même jour les autres années (attributs `titre`, `message`, `annees`), et `image.phototheque_souvenir` en montre une. Pour les voir sur une TV : action `mqtt.publish`, sujet `phototheque/tv/souvenirs`, contenu `media_player.<écran>`.
 
+## Copie de sécurité du tri
+
+Le PC envoie sa base (noms, réponses, albums, animaux) une fois par jour. Le Pi la vérifie, puis garde les 7 dernières et une par semaine pendant un mois, dans `/share/phototheque/backup`. Elle contient les empreintes des visages : ce dossier ne doit pas partir vers un service en ligne.
+
 ## Test
 
 `dev/test_phototheque_plus.py` vérifie la voix, le quiz, la carte, les favoris, les films et les photos similaires sur une petite bibliothèque inventée.

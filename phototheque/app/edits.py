@@ -96,6 +96,19 @@ def checked(request):
         if not 1 <= len(photos) <= MAX_PHOTOS or request["what"] not in ("album", "place") or not isinstance(name, str) or not name.strip() or len(name) > 500:
             raise ValueError("put")
         return kind, {"what": request["what"], "to": name.strip(), "photos": photos}
+    if kind == "pet":  # an animal to search, or to forget
+        if type(request["remove"]) is not bool:
+            raise ValueError("pet")
+        ref = _ref(request["ref"]) if request.get("ref") else None
+        if request["remove"]:
+            if not ref:
+                raise ValueError("pet")
+            return kind, {"remove": True, "ref": ref, "name": _name(request["name"], 60)}
+        since = request.get("since")
+        if since is not None and (type(since) is not int or not 1950 <= since <= 2100):
+            raise ValueError("since")
+        return kind, {"remove": False, "ref": ref, "name": _name(request["name"], 60), "species": _name(request["species"], 40), "since": since,
+                      **{k: " ".join(str(request.get(k) or "").split())[:40] for k in ("breed", "colour")}}
     if kind == "undo":
         return kind, {"edit": int(request["edit"]), "label": str(request["label"])[:200]}
     raise ValueError("kind")

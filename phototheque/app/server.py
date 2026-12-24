@@ -12,6 +12,7 @@ import secrets
 import shutil
 import sqlite3
 import time
+import zlib
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path, PurePosixPath
@@ -46,6 +47,8 @@ PC_ALIVE_S = 150
 OLD_NEWS_S = 12 * 3600
 LIST_EVERY_S = 3600  # reading the folders wakes the disk of the NAS
 SHA1 = re.compile(r"[0-9a-f]{40}")
+BACKUP = r"{name:photos-\d{4}-\d\d-\d\d\.db\.gz}"
+BACKUP_DAYS, BACKUP_WEEKS = 7, 4
 KINDS = ("thumb", "view")
 CAST_APP = "CC1AD845"  # the plain media receiver that shows our pictures
 TV_VIDEOS = {".mp4", ".m4v"}  # what this receiver can play
@@ -60,7 +63,7 @@ class App:
         self.opt = options
         self.store = Store(ROOT)
         self.edits = Edits(self.store.db)
-        for name in ("uploads", "cache", "films", *KINDS):
+        for name in ("uploads", "cache", "films", "backup", *KINDS):
             (ROOT / name).mkdir(parents=True, exist_ok=True)
         self.nas = nas or Nas(options.get("nas_host") or "", options.get("nas_user") or "root", DATA)
         self.nas_online, self.nas_seen, self.nas_error = False, None, None
@@ -323,7 +326,7 @@ class App:
     def build_library(self, missing):
         """Compact description of the sorted photos, compressed once and served as is."""
         file = ROOT / "snapshot.db"
-        photos, people, index, check, dark, undo, stories, junk, thrown, spots, music, outs = [], [], {}, [], [], None, [], {}, [], [], [], []
+        photos, people, index, check, dark, undo, stories, junk, thrown, spots, music, outs, pets = [], [], {}, [], [], None, [], {}, [], [], [], [], []
         if file.exists():
             with closing(sqlite3.connect(f"file:{file.as_posix()}?mode=ro", uri=True)) as db:
                 for sha1, path, taken, sure, album, place, group, best, black in db.execute(
@@ -358,10 +361,12 @@ class App:
                     spots = [[index[r[0]], r[1], r[2]] for r in db.execute("SELECT sha1, lat, lon FROM spots") if r[0] in index]
                 if quiz.has(db, "outs"):
                     outs = [[index[r[0]], r[1], r[2]] for r in db.execute("SELECT sha1, what, was FROM outs ORDER BY what, sha1, was") if r[0] in index]
+                if quiz.has(db, "pets"):
+                    pets = [{"id": r[0], "name": r[1]} for r in db.execute("SELECT id, name FROM pets JOIN people ON id=person ORDER BY name")]
                 if quiz.has(db, "music"):
                     music = [list(r) for r in db.execute("SELECT path, title FROM music ORDER BY title")]
                 undo = next(({"edit": r[0], "label": r[1]} for r in db.execute("SELECT id, label FROM last_edit")), None)
-        raw = json.dumps({"photos": photos, "people": people, "check": check, "dark": dark, "undo": undo, "stories": stories, "junk": junk, "bin": thrown, "spots": spots, "music": music, "outs": outs,
+        raw = json.dumps({"photos": photos, "people": people, "check": check, "dark": dark, "undo": undo, "stories": stories, "junk": junk, "bin": thrown, "spots": spots, "music": music, "outs": outs, "pets": pets,
                           "growing": [{**g, "years": [[y["year"], index[y["sha1"]], y["text"]] for y in g["years"] if y["sha1"] in index]} for g in (quiz.growing(file) if file.exists() else [])]}, ensure_ascii=False).encode()
         return gzip.compress(raw, 5), f'"{hashlib.sha1(raw).hexdigest()}"'
 
@@ -954,6 +959,52 @@ class App:
         log.info("Tri reçu du PC : %d photos", count)
         return web.json_response({"photos": count})
 
+    async def agent_backup(self, request):
+        """A copy of the sorting of the PC. Read back before it counts, then the oldest ones leave."""
+        folder, name = ROOT / "backup", request.match_info["name"]
+        partial, digest = folder / "partial", hashlib.sha1()
+        if shutil.disk_usage(ROOT).free < MIN_FREE:
+            raise web.HTTPInsufficientStorage(text="Plus assez de place sur le Pi.")
+        with partial.open("wb") as out:
+            async for block in request.content.iter_chunked(1 << 20):
+                out.write(block)
+                digest.update(block)
+
+        def checked():
+            unpacked = folder / "unpacked"
+            try:
+                with gzip.open(partial) as packed, unpacked.open("wb") as out:
+                    shutil.copyfileobj(packed, out, 1 << 20)
+                with closing(sqlite3.connect(unpacked)) as db:
+                    return db.execute("PRAGMA quick_check").fetchone()[0] == "ok" and db.execute("SELECT COUNT(*) FROM photos").fetchone()[0] > 0
+            except (OSError, EOFError, zlib.error, sqlite3.DatabaseError):
+                return False
+            finally:
+                unpacked.unlink(missing_ok=True)
+
+        if digest.hexdigest() != request.headers.get("X-Sha1") or not await asyncio.to_thread(checked):
+            partial.unlink(missing_ok=True)
+            raise web.HTTPBadRequest(text="copie refusée : abîmée en route")
+        partial.replace(folder / name)
+        files = sorted(folder.glob("photos-*.db.gz"), reverse=True)
+        weeks = {}
+        for file in files:  # the last one of each week
+            weeks.setdefault(datetime.strptime(file.name[7:17], "%Y-%m-%d").isocalendar()[:2], file)
+        for file in set(files[BACKUP_DAYS:]) - set(list(weeks.values())[:BACKUP_WEEKS]):
+            file.unlink()
+        log.info("Copie de la base reçue : %s", name)
+        return web.json_response({})
+
+    async def agent_backups(self, request):
+        files = sorted((ROOT / "backup").glob("photos-*.db.gz"), reverse=True)
+        return web.json_response({"kept": [{"name": f.name, "bytes": f.stat().st_size} for f in files]})
+
+    async def agent_backup_get(self, request):
+        file = ROOT / "backup" / request.match_info["name"]
+        if not file.exists():
+            raise web.HTTPNotFound()
+        return web.FileResponse(file, headers={"Content-Type": "application/octet-stream"})
+
     async def agent_vectors(self, request):
         """The numbers that describe the photos, for the search."""
         partial, digest = ROOT / "vectors.partial", hashlib.sha1()
@@ -995,7 +1046,7 @@ class App:
         app = web.Application(middlewares=[self.ingress_only])
         sha1 = r"{sha1:[0-9a-f]{40}}"
         app.add_routes([
-            web.get("/", self.index), web.get("/{file:(?:stories|junk|search|play|memories|correct|leaflet)\\.(?:js|css)}", self.script), web.get("/api/others", self.api_others), web.get("/api/state", self.api_state), web.get("/api/library", self.api_library), web.post("/api/search", self.api_search),
+            web.get("/", self.index), web.get("/{file:(?:stories|junk|search|play|memories|correct|pets|leaflet)\\.(?:js|css)}", self.script), web.get("/api/others", self.api_others), web.get("/api/state", self.api_state), web.get("/api/library", self.api_library), web.post("/api/search", self.api_search),
             web.get("/api/similar/" + sha1, self.api_similar), web.post("/api/favorite", self.api_favorite), web.get("/api/quiz", self.api_quiz),
             web.get(r"/portrait/{person:\d+}/{year:\d{4}}", self.api_portrait), web.post("/api/films", self.api_film_ask),
             web.post(r"/api/films/{year:\d{4}}/cancel", self.api_film_cancel), web.get(r"/film/{year:\d{4}}", self.api_film), web.post("/api/tv/show", self.tv_show),
@@ -1017,7 +1068,8 @@ class App:
             web.get("/agent/todo", self.agent_todo), web.get("/agent/edits", self.agent_edits), web.post("/agent/edits", self.agent_edits_done),
             web.post("/agent/hello", self.agent_hello), web.post("/agent/report", self.agent_report), web.get("/agent/file", self.agent_file),
             web.post("/agent/sorted", self.agent_sorted), web.get("/agent/media/{kind:thumb|view}", self.agent_media_list),
-            web.put("/agent/media/{kind:thumb|view}/" + sha1, self.agent_media_put), web.put("/agent/snapshot", self.agent_snapshot), web.put("/agent/vectors", self.agent_vectors)])
+            web.put("/agent/media/{kind:thumb|view}/" + sha1, self.agent_media_put), web.put("/agent/snapshot", self.agent_snapshot), web.put("/agent/vectors", self.agent_vectors),
+            web.get("/agent/backup", self.agent_backups), web.get("/agent/backup/" + BACKUP, self.agent_backup_get), web.put("/agent/backup/" + BACKUP, self.agent_backup)])
         return app
 
     async def run(self):

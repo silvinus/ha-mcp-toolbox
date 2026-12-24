@@ -1,13 +1,15 @@
 // « Sans intérêt ? »: groups of pictures that are probably not souvenirs, and the bin. Uses the helpers of index.html.
 // Nothing leaves without a tap, and no file is erased from the NAS.
 const FAMILIES=[['dark','Photos presque noires','Prises par erreur, le plus souvent.'],['capture','Captures d’écran','Sites, messages, recettes photographiés sur l’écran du téléphone.'],['capture_people','Captures avec des personnes','À regarder une par une : ta famille peut y être.'],['joke','Blagues, affiches et dessins','Regarde bien : des dessins des enfants peuvent s’y trouver.'],['received','Images reçues','WhatsApp, Facebook… : des blagues, mais aussi de vraies photos.'],['document','Étiquettes, notes et tickets','Photos prises pour se souvenir d’une information.'],['official','Papiers importants','Factures, courriers, cartes… À garder si tu n’as pas l’original.']];
+const DELETED=['deleted','Supprimées de OneDrive','Corbeille : elles ne sont plus montrées ici. Je garde : la question ne revient pas. Le fichier reste sur le NAS dans les deux cas.'];
 let N=new Map,B=[]; // family -> photos, and the bin
 function junkSection(){const back=views['À trier'],l=FAMILIES.filter(([k])=>N.get(k)?.length),out=[];
  const card=(ps,text,go)=>el('button',{className:'tile',onclick:go},el('img',{src:'thumb/'+ps[0].s,loading:'lazy',alt:''}),el('span',{textContent:`${text} · ${ps.length.toLocaleString('fr-FR')}`}));
+ if(N.get('deleted')?.length)out.push(el('h2',{textContent:'Supprimées de OneDrive'}),note('Tu les as effacées de OneDrive. Tu les veux encore ici ?'),el('div',{className:'grid covers'},card(N.get('deleted'),'À jeter aussi ?',()=>openPicks('deleted',back))));
  if(l.length)out.push(el('h2',{textContent:'Sans intérêt ?'}),note('Le PC pense que ces images ne sont pas des souvenirs. Ouvre un groupe pour choisir.'),el('div',{className:'grid covers'},...l.map(([k,name])=>card(N.get(k),name,()=>openPicks(k,back)))));
  if(B.length)out.push(el('h2',{textContent:'Corbeille'}),note('Ces images ne sont plus montrées, mais elles restent sur le NAS.'),el('div',{className:'grid covers'},card(B,'À la corbeille',()=>openPicks('bin',back))));
  return out}
-function openPicks(kind,back){const picked=new Set,bin=kind==='bin',[,title,about]=bin?[0,'Corbeille','Reprends ce que tu veux revoir. Rien n’est effacé du NAS.']:FAMILIES.find(f=>f[0]===kind);
+function openPicks(kind,back){const picked=new Set,bin=kind==='bin',[,title,about]=bin?[0,'Corbeille','Reprends ce que tu veux revoir. Rien n’est effacé du NAS.']:[DELETED,...FAMILIES].find(f=>f[0]===kind);
  const now=()=>[...(bin?B:N.get(kind)||[])].reverse(),what=n=>plural(n,'image'),cells=new Map; // the pictures already on the page
  const btn=(textContent,cls='')=>el('button',{className:'btn '+cls,type:'button',textContent}),head=el('h2'),msg=el('span',{className:'dim',role:'status'}),none=btn('Tout décocher'),all=btn('Tout cocher'),box=el('div',{className:'grid'}),end=el('div');
  // The same buttons, always at the same place at the bottom of the screen.

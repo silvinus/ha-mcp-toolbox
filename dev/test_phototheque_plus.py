@@ -267,6 +267,41 @@ async def main():
         await app.order(server.COMMAND, json.dumps({"player": "../x", "text": "un quiz"}))
         check("réponse à dire publiée, demandes abîmées sans dégât", said == ["Voilà 40 photos.", "Je n'ai pas compris la demande.", "Écran inconnu."], said)
 
+        print("--- Animaux et photos supprimées ailleurs")
+        with closing(sqlite3.connect(file)) as db, db:
+            db.execute("CREATE TABLE pets(person INTEGER)")
+            db.execute("INSERT INTO pets VALUES(4)")
+            db.execute("INSERT INTO junk VALUES(?, 'deleted')", (h(12),))
+        app.changed()
+        lib = (await get(PAGE + "/api/library"))[1]
+        check("animaux et suppressions envoyés au téléphone", lib["pets"] == [{"id": 4, "name": "Tom"}] and [lib["photos"][i][0] for i in lib["junk"]["deleted"]] == [h(12)], lib["pets"])
+        new = {"kind": "pet", "remove": False, "ref": None, "name": " Félix ", "species": "chat", "breed": "", "colour": "roux", "since": 2019}
+        status, r = await post("/api/edits", new)
+        check("animal demandé", status == 200 and r["edits"][-1]["name"] == "Félix" and r["edits"][-1]["since"] == 2019, r)
+        check("animal à retirer", (await post("/api/edits", {"kind": "pet", "remove": True, "ref": "p4", "name": "Tom"}))[0] == 200)
+        bad = [{**new, "since": "2019"}, {**new, "remove": 1}, {**new, "name": ""}, {**new, "ref": "x"}, {"kind": "pet", "remove": True, "name": "Tom"}]
+        check("demandes abîmées refusées", [(await post("/api/edits", b))[0] for b in bad] == [400] * 5)
+
+        print("--- Copies de la base")
+        import gzip
+        with closing(sqlite3.connect(work / "base.db")) as db, db:
+            db.execute("CREATE TABLE photos(id)")
+            db.execute("INSERT INTO photos VALUES(1)")
+        body = gzip.compress((work / "base.db").read_bytes())
+
+        async def put(name, data, sha1=None, headers=PC):
+            async with http.put(f"{LAN}/agent/backup/{name}", data=data, headers={**headers, "X-Sha1": sha1 or hashlib.sha1(data).hexdigest()}) as r:
+                return r.status
+        check("copie : jeton exigé", await put("photos-2026-12-01.db.gz", body, headers={}) == 401)
+        import datetime
+        days = [(datetime.date(2026, 11, 1) + datetime.timedelta(n)).isoformat() for n in range(54)]
+        check("copies reçues", {await put(f"photos-{d}.db.gz", body) for d in days} == {200})
+        kept = [k["name"][7:17] for k in (await get(LAN + "/agent/backup", headers=PC))[1]["kept"]]
+        check("7 dernières et une par semaine gardées", kept == [*reversed(days[-7:]), "2026-12-13", "2026-12-06"], kept)
+        broken = [await put("photos-2026-12-25.db.gz", body, "0" * 40), await put("photos-2026-12-25.db.gz", body[:-20]), await put("photos-2026-12-25.db.gz", gzip.compress(b"x" * 5000)), await put("..%2Fsnapshot.db", body)]
+        check("copie abîmée refusée, les autres restent", broken == [400, 400, 400, 404] and len((await get(LAN + "/agent/backup", headers=PC))[1]["kept"]) == 9 and len(list((root / "backup").iterdir())) == 9, broken)
+        check("copie relue", (await get(f"{LAN}/agent/backup/photos-{days[-1]}.db.gz", headers=PC))[1] == body)
+
     print("échecs :", failures)
     sys.exit(bool(failures))
 

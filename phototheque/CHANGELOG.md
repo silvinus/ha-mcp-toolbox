@@ -1,5 +1,11 @@
 # Journal
 
+## 0.10.0
+
+- Copie de sécurité du tri (noms, réponses, albums, animaux) envoyée par le PC une fois par jour : les 7 dernières et une par semaine pendant un mois restent sur le Pi.
+- « À trier » demande quoi faire des photos récentes que tu as supprimées de OneDrive. Rien ne part à la corbeille sans réponse.
+- Animaux : tes corrections servent d'exemples, et le PC demande quand il hésite. On peut ajouter ou retirer un animal dans « Personnes ».
+
 ## 0.9.5
 
 - Le clavier du téléphone ne s'ouvre plus tout seul en choisissant où ranger une photo.
