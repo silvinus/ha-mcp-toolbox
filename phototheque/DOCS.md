@@ -17,7 +17,7 @@ Les onglets *Personnes*, *À trier* et *Albums* permettent de nommer les visages
 
 ## Chercher en français
 
-L'onglet *Recherche* compare la phrase à la description chiffrée que le PC a faite de chaque photo. Les prénoms connus, les mois et les années servent de filtres exacts. Le calcul se fait sur le Pi, dans un programme à part, démarré à la première recherche et arrêté après 5 minutes. Il ne démarre pas si le Pi a moins de 600 Mo disponibles.
+L'onglet *Recherche* compare la phrase à la description chiffrée que le PC a faite de chaque photo. Les prénoms connus, les mois et les années servent de filtres exacts. Le calcul se fait sur le Pi, dans un programme à part, démarré à la première recherche et arrêté après 5 minutes. Il faut 1,2 Go de mémoire disponible pour chercher avec des mots, 600 Mo pour les photos semblables ; un prénom, un mois ou une année seuls marchent toujours.
 
 ## À la voix
 

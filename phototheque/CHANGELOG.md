@@ -1,5 +1,9 @@
 # Journal
 
+## 0.8.6
+
+- La recherche avec des mots ne se charge plus s'il reste moins de 1,2 Go de mémoire : avec 800 Mo, elle pouvait figer tout le Pi. Les prénoms, les mois, les années et les photos semblables marchent toujours.
+
 ## 0.8.5
 
 - Arrêt du NAS avec `dlink-park` : la réponse `pret` signale que ses disques sont libérés et que sa prise peut être coupée. Il redémarre alors tout seul quand le courant revient.

@@ -27,6 +27,7 @@ SIZE = 512
 ROW = 20 + 2 * SIZE  # sha1 of the photo, then its numbers as float16
 IDLE_S = 300
 MIN_FREE_KB = 600 * 1024  # Home Assistant comes first
+MODEL_FREE_KB = 1200 * 1024  # to load the model: with 800 MB available, it once froze the whole Pi
 START_S = 60
 LIKE = 61  # similar photos, with the photo itself
 SPREAD, LEAST, MOST = 0.05, 30, 300  # how far below the best photo the results go
@@ -36,6 +37,12 @@ EMPTY = set("a au aux avec ce cet cette dans de des du elle en ensemble est et i
 
 class Unavailable(Exception):
     pass
+
+
+def free_kb():
+    """Memory the Pi can still give, or None where the system does not say."""
+    meminfo = Path("/proc/meminfo")
+    return int(re.search(r"MemAvailable:\s+(\d+)", meminfo.read_text())[1]) if meminfo.exists() else None
 
 
 def fold(text):
@@ -99,6 +106,7 @@ class Search:
     def __init__(self, root):
         self.models, self.vectors, self.library = root / "models", root / "vectors", root / "snapshot.db"
         self.process, self.used, self.lock, self.error = None, 0.0, asyncio.Lock(), None
+        self.loaded = False  # whether the running process already holds the model
 
     def tag(self):
         """What the agent compares with its own numbers, to send them only when they change."""
@@ -157,17 +165,24 @@ class Search:
                 process.kill()
             await process.wait()
 
-    async def start(self):
-        if self.process and self.process.returncode is None:
+    async def start(self, model=True):
+        """`model`: the question has words, so the process will load the model if it has not yet."""
+        running = self.process and self.process.returncode is None
+        if running and (self.loaded or not model):
             return
-        self.process = None
+        if not running:
+            self.process, self.loaded = None, False
         if not self.vectors.exists():
             raise Unavailable("Le PC n'a pas encore envoyé la description des photos : allume-le quelques minutes.")
         if not all((self.models / name).exists() for name in FILES):
             raise Unavailable("La recherche se prépare : réessaie dans quelques minutes.")
-        meminfo = Path("/proc/meminfo")
-        if meminfo.exists() and int(re.search(r"MemAvailable:\s+(\d+)", meminfo.read_text())[1]) < MIN_FREE_KB:
-            raise Unavailable("Le Pi manque de mémoire en ce moment : réessaie plus tard.")
+        free = free_kb()
+        if free is not None and free < (MODEL_FREE_KB if model else MIN_FREE_KB):
+            log.info("Recherche refusée : %d Mo de mémoire libre", free // 1024)
+            raise Unavailable("Le Pi n'a pas assez de mémoire libre pour chercher avec des mots. Un prénom, un mois ou une année marche toujours."
+                              if model else "Le Pi manque de mémoire en ce moment : réessaie plus tard.")
+        if running:
+            return
         self.process = await asyncio.create_subprocess_exec(
             os.environ.get("SEARCH_PYTHON", sys.executable), "-X", "utf8", __file__, str(self.models), str(self.vectors),
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, limit=1 << 24)
@@ -195,6 +210,7 @@ class Search:
                 await self.stop()
                 raise Unavailable("La recherche s'est arrêtée : réessaie.") from error
             await self.line()
+            self.loaded = True
 
     async def find(self, text):
         """{"photos": [sha1, best first], "text", "people", "years", "months"}"""
@@ -216,7 +232,7 @@ class Search:
                 await self.stop()
                 raise Unavailable("La recherche s'est arrêtée : réessaie.") from error
             answer = await self.line()
-            self.used = time.time()
+            self.used, self.loaded = time.time(), True
         return {**found, "photos": [s for s in answer["photos"] if s in dates]}
 
     async def similar(self, sha1):
@@ -224,7 +240,7 @@ class Search:
         dates = await asyncio.to_thread(allowed, self.library, [], [], [])
         async with self.lock:
             self.used = time.time()
-            await self.start()
+            await self.start(model=False)
             try:
                 self.process.stdin.write(json.dumps({"like": sha1}).encode() + b"\n")
                 await self.process.stdin.drain()
