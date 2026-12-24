@@ -19,7 +19,7 @@ function yearCard(year,ps,day,near,open){const n=day.getFullYear()-year,c=cover(
   el('span',{},el('b',{textContent:`Il y a ${plural(n,'an')} · ${year}`}),...[when,people.length>3?people.slice(0,3).join(', ')+'…':people.join(', '),place,plural(ps.length,'photo')].filter(Boolean).map(t=>el('small',{textContent:t}))))}
 function memoriesTab(shift=0){
  if(!P.length)return main.replaceChildren(note('Aucune photo triée pour l’instant. Elles apparaîtront ici dès que le PC aura envoyé son tri.'));
- const now=new Date,day=new Date(now.getFullYear(),now.getMonth(),now.getDate()+shift,12),useless=new Set([...[...N.values()].flat(),...K]);
+ const now=new Date,day=new Date(now.getFullYear(),now.getMonth(),now.getDate()+shift,12),useless=new Set([...N.values()].flat());
  const{same,around}=memoriesOf(P.filter(p=>p.sure&&!useless.has(p)),day),d=dm(day);
  // Coming back from a year finds the page where it was left.
  const open=(title,ps,label)=>{const top=scrollY;detail(title,ps,()=>{memoriesTab(shift);scrollTo(0,top)},label)};

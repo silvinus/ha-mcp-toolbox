@@ -1,5 +1,9 @@
 # Journal
 
+## 0.9.2
+
+- L'onglet « Souvenirs » et l'ajout de photos à un album marchent de nouveau (cassés par la 0.9.1).
+
 ## 0.9.1
 
 - Tri : une photo jetée ou gardée ne revient plus pendant que le PC enregistre les réponses. La liste garde sa place au lieu de repartir du haut.

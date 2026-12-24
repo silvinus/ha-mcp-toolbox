@@ -3,7 +3,7 @@ const fs=require('fs'),vm=require('vm'),app=__dirname+'/../phototheque/app/';let
 const check=(what,ok,seen)=>{console.log((ok?'OK    ':'ÉCHEC ')+what+(ok?'':' : '+JSON.stringify(seen)));bad+=!ok};
 class Node{constructor(tag){this.tag=tag;this.kids=[];this.className='';this.textContent='';this.onclick=null;this.style={};this.classList={toggle(){},add(){},remove(){}}}setAttribute(k,v){this[k]=v}append(...k){this.kids.push(...k)}replaceChildren(...k){this.kids=k}
  get all(){return this.kids.flatMap(k=>k instanceof Node?[k,...k.all]:[])}get text(){return[this.textContent,...this.kids.map(k=>k instanceof Node?k.text:String(k))].filter(Boolean).join(' | ')}}
-const nodes={},context={console,Date,document:{getElementById:i=>nodes[i]||=new Node(i),createElement:t=>new Node(t)},scrollY:0,scrollTo(){},addEventListener(){},history:{},navigator:{},setTimeout,clearTimeout,setInterval(){},
+const nodes={},context={console,Date,document:{getElementById:i=>nodes[i]||=new Node(i),createElement:t=>new Node(t),addEventListener(){},querySelectorAll:()=>[]},scrollY:0,scrollTo(){},addEventListener(){},history:{},navigator:{},setTimeout,clearTimeout,setInterval(){},
  fetch:()=>new Promise(()=>{}),IntersectionObserver:class{observe(){}unobserve(){}}};context.window=context;vm.createContext(context);
 const html=fs.readFileSync(app+'index.html','utf8'),scripts=[...html.matchAll(/<script src="([^"]+)">/g)].map(m=>m[1]);
 for(const f of scripts)vm.runInContext(fs.readFileSync(app+f,'utf8'),context,f);
