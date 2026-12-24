@@ -130,6 +130,28 @@ async def main():
         status, l = await get(PAGE + "/api/quiz")
         check("quiz servi", status == 200 and len(l) == 10)
 
+        print("--- Tri à la suite")
+        import edits
+        for kind, n in (("throw", 1), ("keep", 2), ("throw", 3), ("keep", 4), ("restore", 1), ("throw", 5), ("throw", 1)):
+            status, answer = await post("/api/edits", {"kind": kind, "photos": [h(n)]})
+        got = [(e["kind"], [next(n for n in range(9) if h(n) == s) for s in e["photos"]]) for e in answer["edits"]]
+        check("réponses réunies sans changer l'ordre", got == [("throw", [1, 3, 5]), ("keep", [2, 4]), ("restore", [1]), ("throw", [1])], got)
+        check("le PC attend la fin du tri", app.edits.take() == [])
+        app.edits.touched -= edits.PAUSE_S
+        taken = app.edits.take()
+        check("puis reçoit tout", len(taken) == 4 and len(app.edits.take()) == 4)
+        await post("/api/edits", {"kind": "keep", "photos": [h(6)]})
+        check("réponse déjà partie jamais complétée", len(app.edits.list()) == 5)
+        app.edits.done([(e["id"], None) for e in taken])
+        app.edits.touched, before = 0, app.edits.touched
+        app.edits.done([(e["id"], None) for e in app.edits.take()])
+        await post("/api/edits", {"kind": "keep", "photos": [h(6)]})
+        app.edits.db.execute("UPDATE edits SET at=at-?", (edits.LONGEST_S,))
+        app.edits.db.commit()
+        check("un long tri n'attend pas indéfiniment", len(app.edits.take()) == 1)
+        app.edits.done([(app.edits.list()[0]["id"], None)])
+        check("bibliothèque demandée à plusieurs en même temps", len({len(l[1]["photos"]) for l in [app.changed()] and await asyncio.gather(*[get(PAGE + "/api/library") for _ in range(4)])}) == 1 and app.library)
+
         print("--- Favoris")
         check("cœur ajouté deux fois, gardé une fois", (await post("/api/favorite", {"photo": h(1), "on": True}))[0] == 200 and (await post("/api/favorite", {"photo": h(1), "on": True}))[1]["favorites"] == [h(1)])
         await post("/api/favorite", {"photo": h(2), "on": True})

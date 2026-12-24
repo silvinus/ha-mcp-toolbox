@@ -11,6 +11,7 @@ REF = re.compile(r"[pf]\d{1,12}")
 SHA1 = re.compile(r"[0-9a-f]{40}")
 MAX_PHOTOS = 5000
 MAX_WAITING = 500
+PAUSE_S, LONGEST_S = 20, 180
 
 
 def _name(text, limit):
@@ -87,24 +88,31 @@ def checked(request):
 
 class Edits:
     def __init__(self, db):
-        self.db = db
+        self.db, self.touched = db, 0
         db.execute(
             "CREATE TABLE IF NOT EXISTS edits(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, kind TEXT NOT NULL,"
             " body TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'waiting', message TEXT, at REAL NOT NULL)")
 
     def add(self, request):
         kind, body = checked(request)
+        self.touched = time.time()
         with self.db:
             last = self.db.execute("SELECT * FROM edits ORDER BY seq DESC LIMIT 1").fetchone()
             # One answer after the other on the same person makes one entry, that can be undone as a whole.
-            if last and last["state"] == "waiting" and last["kind"] == kind and kind in ("answers", "keep"):
+            if last and last["state"] == "waiting" and last["kind"] == kind and kind == "answers":
                 before = json.loads(last["body"])
                 if kind == "answers" and before["ref"] == body["ref"] and len(before["answers"]) < MAX_PHOTOS:
                     before["answers"].update(body["answers"])
                     return self._update(last["seq"], before)
-                if kind == "keep" and len(before["photos"]) < MAX_PHOTOS:
-                    before["photos"] = list(dict.fromkeys(before["photos"] + body["photos"]))
-                    return self._update(last["seq"], before)
+            # Photo after photo, « bin » and « keep » mixed: two entries, as long as no photo is in both.
+            if kind in ("throw", "restore", "keep"):
+                for old in self.db.execute("SELECT * FROM edits ORDER BY seq DESC").fetchall():
+                    before = json.loads(old["body"])
+                    if old["state"] == "waiting" and old["kind"] == kind and len(before["photos"]) + len(body["photos"]) <= MAX_PHOTOS:
+                        before["photos"] = list(dict.fromkeys(before["photos"] + body["photos"]))
+                        return self._update(old["seq"], before)
+                    if old["kind"] not in ("throw", "restore", "keep") or set(before["photos"]) & set(body["photos"]):
+                        break
             if self.db.execute("SELECT COUNT(*) FROM edits").fetchone()[0] >= MAX_WAITING:
                 raise OverflowError
             self.db.execute("INSERT INTO edits(id, kind, body, at) VALUES(?,?,?,?)", (secrets.token_hex(12), kind, json.dumps(body), time.time()))
@@ -118,7 +126,12 @@ class Edits:
             return self.db.execute("DELETE FROM edits WHERE id=? AND state<>'taken'", (ident,)).rowcount > 0
 
     def take(self):
-        """What the PC must apply. Given again until it reports the result."""
+        """What the PC must apply. Given again until it reports the result.
+
+        While someone is sorting, waits for a pause: each delivery makes the PC send the whole library again."""
+        first = self.db.execute("SELECT MIN(at) FROM edits WHERE state='waiting'").fetchone()[0]
+        if first and time.time() - self.touched < PAUSE_S and time.time() - first < LONGEST_S and not self.db.execute("SELECT 1 FROM edits WHERE state='taken'").fetchone():
+            return []
         with self.db:
             self.db.execute("UPDATE edits SET state='taken' WHERE state='waiting'")
         return [{"id": e["id"], "kind": e["kind"], **json.loads(e["body"])} for e in

@@ -73,7 +73,7 @@ class App:
         self.agent = json.loads(self.report_file.read_text(encoding="utf-8")) if self.report_file.exists() else None
         self.listed_ok = False  # a listing succeeded since the NAS came on
         self.wake, self.stopping = asyncio.Event(), False
-        self.library, self.library_tag = None, None
+        self.library, self.library_tag, self.building, self.stale = None, None, asyncio.Lock(), 0
         self.memory, self.memory_key = None, None
         self.search = Search(ROOT)
         self.uploads, self.fetching = {}, {}
@@ -136,7 +136,8 @@ class App:
                 log.warning("État du NAS non lu : %s", error)
         if not self.listed_ok or time.time() - self.listed > LIST_EVERY_S:
             warning = self.store.nas_listing(await self.nas.list())
-            self.listed, self.library, self.listed_ok = time.time(), None, True
+            self.listed, self.listed_ok = time.time(), True
+            self.changed()
             self.nas_error = warning
             if not warning:
                 self.listed_mark.touch()
@@ -306,12 +307,24 @@ class App:
 
     # ----- library shown by the viewer -----
 
-    def build_library(self):
+    def changed(self):
+        self.library, self.stale = None, self.stale + 1
+
+    async def fresh_library(self):
+        """Built apart: it takes seconds on the Pi, and the pictures of the page must still arrive meanwhile."""
+        async with self.building:
+            while self.library is None:
+                stamp = self.stale
+                made = await asyncio.to_thread(self.build_library, self.store.missing())
+                if stamp == self.stale:  # nothing new arrived meanwhile
+                    self.library, self.library_tag = made
+                    return
+
+    def build_library(self, missing):
         """Compact description of the sorted photos, compressed once and served as is."""
         file = ROOT / "snapshot.db"
         photos, people, index, check, dark, undo, stories, junk, thrown, spots, music = [], [], {}, [], [], None, [], {}, [], [], []
         if file.exists():
-            missing = self.store.missing()
             with closing(sqlite3.connect(f"file:{file.as_posix()}?mode=ro", uri=True)) as db:
                 for sha1, path, taken, sure, album, place, group, best, black in db.execute(
                         "SELECT sha1, path, taken_at, sure, album, place, burst, best, dark FROM photos ORDER BY taken_at, path"):
@@ -348,7 +361,7 @@ class App:
                 undo = next(({"edit": r[0], "label": r[1]} for r in db.execute("SELECT id, label FROM last_edit")), None)
         raw = json.dumps({"photos": photos, "people": people, "check": check, "dark": dark, "undo": undo, "stories": stories, "junk": junk, "bin": thrown, "spots": spots, "music": music,
                           "growing": [{**g, "years": [[y["year"], index[y["sha1"]], y["text"]] for y in g["years"] if y["sha1"] in index]} for g in (quiz.growing(file) if file.exists() else [])]}, ensure_ascii=False).encode()
-        self.library, self.library_tag = gzip.compress(raw, 5), f'"{hashlib.sha1(raw).hexdigest()}"'
+        return gzip.compress(raw, 5), f'"{hashlib.sha1(raw).hexdigest()}"'
 
     def path_of(self, sha1):
         """(path, bytes, local) of a photo of the library."""
@@ -530,7 +543,7 @@ class App:
 
     async def api_library(self, request):
         if self.library is None:
-            self.build_library()
+            await self.fresh_library()
         headers = {"ETag": self.library_tag, "Cache-Control": "no-cache"}
         if request.headers.get("If-None-Match") == self.library_tag:
             return web.Response(status=304, headers=headers)
@@ -891,7 +904,7 @@ class App:
     async def agent_sorted(self, request):
         items = (await request.json())["items"]
         self.store.sorted_by_pc([(str(p), int(b)) for p, b in items])
-        self.library = None
+        self.changed()
         self.wake.set()
         return web.json_response(self.store.counts())
 
@@ -916,7 +929,8 @@ class App:
         with partial.open("wb") as out:
             async for block in request.content.iter_chunked(1 << 18):
                 out.write(block)
-        try:
+
+        def checked():
             with closing(sqlite3.connect(partial)) as db:
                 if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                     raise sqlite3.DatabaseError("damaged")
@@ -926,11 +940,15 @@ class App:
                 db.execute("SELECT id, name, face, ref FROM people LIMIT 1").fetchone()
                 db.execute("SELECT person, sha1 FROM to_check LIMIT 1").fetchone()
                 db.execute("SELECT id, label FROM last_edit LIMIT 1").fetchone()
+                return count
+
+        try:
+            count = await asyncio.to_thread(checked)
         except sqlite3.DatabaseError as error:
             partial.unlink(missing_ok=True)
             raise web.HTTPBadRequest(text=f"snapshot refused: {error}") from error
         partial.replace(ROOT / "snapshot.db")
-        self.library = None
+        self.changed()
         log.info("Tri reçu du PC : %d photos", count)
         return web.json_response({"photos": count})
 

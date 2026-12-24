@@ -15,7 +15,7 @@ const waitText=()=>S.pc?'Enregistré, le PC l’applique…':'Enregistré. Le PC
 function buildStories(){
  const of=new Map(P.map(p=>[p.s,p]));
  T=(J.stories||[]).map(t=>({...t,byYear:t.key.startsWith('person:'),theme:t.key.startsWith('theme:'),cover:A[t.cover],photos:t.photos.map(([i,caption,own,x,y])=>({p:A[i],caption,own,x,y})).filter(x=>of.has(x.p.s))}));
- for(const e of S.edits||[]){if(e.kind!=='story'||e.state==='refused')continue;const t=T.find(t=>t.key===e.story);if(!t)continue;
+ for(const e of answered()){if(e.kind!=='story'||e.state==='refused')continue;const t=T.find(t=>t.key===e.story);if(!t)continue;
   const has=s=>t.photos.some(x=>x.p.s===s),put=s=>{const p=of.get(s);if(p&&!has(s))t.photos.push({p,caption:'',own:0,x:.5,y:.5})},drop=s=>{t.photos=t.photos.filter(x=>x.p.s!==s)};
   if(e.op==='replace'){put(e.new);drop(e.old);if(t.cover.s===e.old&&of.has(e.new))t.cover=of.get(e.new)}
   if(e.op==='remove')drop(e.photo);
@@ -53,7 +53,7 @@ function sizer(t){const n=t.want||t.photos.length,box=el('input',{type:'number',
 let soonTimer=0;function soon(){clearTimeout(soonTimer);if(asked&&S.pc)soonTimer=setTimeout(async()=>{await refresh();soon()},3000)}
 let drawn='';function storyRefresh(){const now=sortedAt+JSON.stringify(S.edits);if(now===drawn)return;drawn=now;if(!$('story')||!openKey)return;
  const t=T.find(t=>t.key===openKey);
- if(asked&&t&&asked.key===t.key&&!(S.edits||[]).some(e=>e.kind==='story'&&e.op==='resize'&&e.story===t.key)){const got=t.photos.length,{want,from}=asked;asked=null;
+ if(asked&&t&&asked.key===t.key&&!answered().some(e=>e.kind==='story'&&e.op==='resize'&&e.story===t.key)){const got=t.photos.length,{want,from}=asked;asked=null;
   sizeNote=got>want?`Arrêté à ${got} : le reste est à toi, je n’y touche pas.`:got<want?`Arrêté à ${got} : les autres photos sont presque identiques à celles de l’album.`:got>from?plural(got-from,'photo ajoutée.','photos ajoutées.'):plural(from-got,'photo retirée','photos retirées')+' de l’album.'}
  if(!sheet().open&&!$('film')&&document.activeElement?.tagName!=='INPUT')redraw()}
 

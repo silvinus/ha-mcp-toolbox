@@ -46,6 +46,8 @@ def unix(path):
 
 
 async def main():
+    import edits
+    edits.PAUSE_S = 0  # the PC is called right after each answer here
     files = sorted(p for p in samples.rglob("*") if p.is_file())
     photos, video = [p for p in files if p.suffix.lower() == ".jpg"], next(p for p in files if p.suffix.lower() == ".mp4")
     OFF.mkdir(parents=True)

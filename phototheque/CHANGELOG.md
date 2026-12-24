@@ -1,5 +1,13 @@
 # Journal
 
+## 0.9.1
+
+- Tri : une photo jetée ou gardée ne revient plus pendant que le PC enregistre les réponses. La liste garde sa place au lieu de repartir du haut.
+- « Corbeille » et « Je garde » sont toujours visibles, en bas de l'écran, et aussi sur une photo ouverte en grand : elle laisse alors la place à la suivante.
+- Les photos presque noires se trient comme les autres groupes, corbeille comprise.
+- Une image qui n'est pas arrivée est redemandée toute seule, au lieu d'un lien cassé. Un bandeau signale une connexion perdue.
+- Moins de travail pour le Pi : les réponses sont envoyées au PC après une courte pause, et la bibliothèque se prépare sans bloquer les images.
+
 ## 0.9.0
 
 - L'app dit à Home Assistant si le NAS a du travail (photos à copier, contrôle à faire) : une automatisation peut alors l'allumer, puis l'éteindre. Rien n'est demandé quand le PC est éteint.
