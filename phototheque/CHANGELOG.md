@@ -1,5 +1,10 @@
 # Journal
 
+## 0.11.0
+
+- Onglet « Derniers ajouts » : les photos par jour d'arrivée, avec les personnes, le lieu et l'album où elles sont rangées. L'onglet indique combien sont nouvelles depuis ta dernière visite.
+- La notification « Photos prêtes » dit où sont les photos et qui est dessus.
+
 ## 0.10.0
 
 - Copie de sécurité du tri (noms, réponses, albums, animaux) envoyée par le PC une fois par jour : les 7 dernières et une par semaine pendant un mois restent sur le Pi.

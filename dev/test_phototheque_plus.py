@@ -10,6 +10,7 @@ import os
 import random
 import sqlite3
 import sys
+import time
 from contextlib import closing
 from pathlib import Path
 
@@ -55,6 +56,10 @@ def library(file):
             if n < 30:
                 db.execute("INSERT INTO spots VALUES(?,?,?)", (h(n), 45 + n / 100, 4.8))
         db.execute("INSERT INTO junk VALUES(?, 'capture')", (h(9),))
+        db.executescript("CREATE TABLE added(sha1 TEXT, at TEXT); CREATE TABLE added_days(day TEXT, total INTEGER, unseen INTEGER)")
+        today, before = (time.strftime("%Y-%m-%d", time.localtime(time.time() - d * 86400)) for d in (0, 3))
+        db.executemany("INSERT INTO added VALUES(?,?)", [(h(n), f"{today} 0{9 - n}:00") for n in range(3)] + [(h("absente"), f"{today} 01:00")] + [(h(n), f"{before} 10:00") for n in range(20, 40)])
+        db.executemany("INSERT INTO added_days VALUES(?,?,?)", [(today, 5, 1), (before, 900, 0)])
         db.execute("INSERT INTO music VALUES('a/b.mp3','Chanson')")
         for i, born in ((1, "2014-03-05"), (2, None)):
             for year in range(2018, 2026):
@@ -153,6 +158,7 @@ async def main():
         app.edits.db.commit()
         check("un long tri n'attend pas indéfiniment", len(app.edits.take()) == 1)
         app.edits.done([(app.edits.list()[0]["id"], None)])
+        check("derniers ajouts : dans l'ordre, sans photo inconnue", [lib["photos"][i][0] for i, _ in lib["added"][:4]] == [h(0), h(1), h(2), h(20)] and len(lib["added"]) == 23 and lib["added_days"][0][1:] == [5, 1], (lib["added"][:4], lib["added_days"]))
         check("bibliothèque demandée à plusieurs en même temps", len({len(l[1]["photos"]) for l in [app.changed()] and await asyncio.gather(*[get(PAGE + "/api/library") for _ in range(4)])}) == 1 and app.library)
 
         print("--- Corrections")

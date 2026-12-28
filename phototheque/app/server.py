@@ -327,6 +327,7 @@ class App:
         """Compact description of the sorted photos, compressed once and served as is."""
         file = ROOT / "snapshot.db"
         photos, people, index, check, dark, undo, stories, junk, thrown, spots, music, outs, pets = [], [], {}, [], [], None, [], {}, [], [], [], [], []
+        added, added_days = None, []
         if file.exists():
             with closing(sqlite3.connect(f"file:{file.as_posix()}?mode=ro", uri=True)) as db:
                 for sha1, path, taken, sure, album, place, group, best, black in db.execute(
@@ -363,10 +364,13 @@ class App:
                     outs = [[index[r[0]], r[1], r[2]] for r in db.execute("SELECT sha1, what, was FROM outs ORDER BY what, sha1, was") if r[0] in index]
                 if quiz.has(db, "pets"):
                     pets = [{"id": r[0], "name": r[1]} for r in db.execute("SELECT id, name FROM pets JOIN people ON id=person ORDER BY name")]
+                if quiz.has(db, "added") and quiz.has(db, "added_days"):
+                    added = [[index[r[0]], r[1]] for r in db.execute("SELECT sha1, at FROM added ORDER BY rowid") if r[0] in index]
+                    added_days = [list(r) for r in db.execute("SELECT day, total, unseen FROM added_days ORDER BY day DESC")]
                 if quiz.has(db, "music"):
                     music = [list(r) for r in db.execute("SELECT path, title FROM music ORDER BY title")]
                 undo = next(({"edit": r[0], "label": r[1]} for r in db.execute("SELECT id, label FROM last_edit")), None)
-        raw = json.dumps({"photos": photos, "people": people, "check": check, "dark": dark, "undo": undo, "stories": stories, "junk": junk, "bin": thrown, "spots": spots, "music": music, "outs": outs, "pets": pets,
+        raw = json.dumps({"photos": photos, "people": people, "check": check, "dark": dark, "undo": undo, "stories": stories, "junk": junk, "bin": thrown, "spots": spots, "music": music, "outs": outs, "pets": pets, "added": added, "added_days": added_days,
                           "growing": [{**g, "years": [[y["year"], index[y["sha1"]], y["text"]] for y in g["years"] if y["sha1"] in index]} for g in (quiz.growing(file) if file.exists() else [])]}, ensure_ascii=False).encode()
         return gzip.compress(raw, 5), f'"{hashlib.sha1(raw).hexdigest()}"'
 
@@ -1046,7 +1050,7 @@ class App:
         app = web.Application(middlewares=[self.ingress_only])
         sha1 = r"{sha1:[0-9a-f]{40}}"
         app.add_routes([
-            web.get("/", self.index), web.get("/{file:(?:stories|junk|search|play|memories|correct|pets|leaflet)\\.(?:js|css)}", self.script), web.get("/api/others", self.api_others), web.get("/api/state", self.api_state), web.get("/api/library", self.api_library), web.post("/api/search", self.api_search),
+            web.get("/", self.index), web.get("/{file:(?:stories|junk|search|play|memories|correct|pets|recent|leaflet)\\.(?:js|css)}", self.script), web.get("/api/others", self.api_others), web.get("/api/state", self.api_state), web.get("/api/library", self.api_library), web.post("/api/search", self.api_search),
             web.get("/api/similar/" + sha1, self.api_similar), web.post("/api/favorite", self.api_favorite), web.get("/api/quiz", self.api_quiz),
             web.get(r"/portrait/{person:\d+}/{year:\d{4}}", self.api_portrait), web.post("/api/films", self.api_film_ask),
             web.post(r"/api/films/{year:\d{4}}/cancel", self.api_film_cancel), web.get(r"/film/{year:\d{4}}", self.api_film), web.post("/api/tv/show", self.tv_show),
