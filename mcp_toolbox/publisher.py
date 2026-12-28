@@ -32,14 +32,23 @@ def _mqtt_settings() -> dict | None:
     return {"host": data["host"], "port": data["port"], "username": data.get("username"), "password": data.get("password")}
 
 
+def _on_connect(client, _userdata, _flags, reason_code, _properties) -> None:
+    # Runs on automatic reconnections too: after a lost connection the broker has
+    # published the "offline" will, which hides every sensor until "online" is back.
+    if reason_code.is_failure:
+        log.warning("MQTT connection refused: %s", reason_code)
+        return
+    client.publish(f"{PREFIX}/status", "online", retain=True)
+
+
 def _connect(settings: dict) -> mqtt.Client:
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=PREFIX)
     if settings.get("username"):
         client.username_pw_set(settings["username"], settings.get("password"))
     client.will_set(f"{PREFIX}/status", "offline", retain=True)
+    client.on_connect = _on_connect
     client.connect(settings["host"], settings["port"])
     client.loop_start()
-    client.publish(f"{PREFIX}/status", "online", retain=True)
     return client
 
 
