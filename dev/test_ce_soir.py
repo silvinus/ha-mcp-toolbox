@@ -6,6 +6,7 @@ import io
 import os
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 work = Path(tempfile.mkdtemp())
@@ -32,7 +33,7 @@ def check(name, ok, detail=""):
 
 def title(kind, n):
     """Every 7th is only for rent, every 5th unrated, every 3rd for adults, every 4th long."""
-    where = {"rent": [{"provider_id": 8}]} if n % 7 == 0 else {"flatrate": [{"provider_id": [8, 119, 337, 1899, 381][n % 5]}, {"provider_id": 381}]}
+    where = {"rent": [{"provider_id": 8}]} if n % 7 == 0 and n not in arrived else {"flatrate": [{"provider_id": [8, 119, 337, 1899, 381][n % 5]}, {"provider_id": 381}]}
     fr = "" if n % 5 == 0 else "16" if n % 3 == 0 else "U"
     d = {"id": n, "overview": f"Résumé {n} <b>brut</b>", "vote_average": 6 + n % 4, "vote_count": 500, "poster_path": None,
          "genres": [{"id": [28, 35, 18, 16][n % 4], "name": ["Action", "Comédie", "Drame", "Animation"][n % 4]}], "watch/providers": {"results": {"FR": where}}}
@@ -44,7 +45,7 @@ def title(kind, n):
                 "last_episode_to_air": {"runtime": 25}, "content_ratings": {"results": [{"iso_3166_1": "US", "rating": "TV-MA" if fr == "16" else fr and "TV-PG"}]}}
 
 
-tv, orders = {"state": "off"}, []
+tv, orders, events, ha, arrived = {"state": "off"}, [], [], {"status": 200}, set()
 
 
 async def fake_ha(request):
@@ -52,6 +53,9 @@ async def fake_ha(request):
         return web.json_response({}, status=401)
     if request.method == "GET":
         return web.json_response(tv)
+    if "/events/" in request.path:
+        events.append((request.path.split("/")[-1], await request.json()))
+        return web.json_response({}, status=ha["status"])
     orders.append(await request.json())
     if tv["state"] == "off":
         tv["state"] = "on"
@@ -138,6 +142,50 @@ async def main():
         check("dit pourquoi", any(r["why"] == "Film 11" for r in seen))
         later = (await get("/api/list?verdict=later"))[1]
         check("à voir : signale un titre sorti des abonnements", len(later) == 1 and later[0]["on"] == [], later)
+        import watch
+        check("contrôle : une fois par jour, à partir de 18 h", [watch.due(time.mktime(a), time.mktime(b)) for a, b in (
+            ((2026, 1, 1, 18, 5, 0, 0, 0, -1), (2026, 1, 2, 17, 59, 0, 0, 0, -1)), ((2026, 1, 1, 18, 5, 0, 0, 0, -1), (2026, 1, 2, 18, 0, 0, 0, 0, -1)),
+            ((2026, 1, 2, 18, 0, 0, 0, 0, -1), (2026, 1, 2, 23, 0, 0, 0, 0, -1)))] == [False, True, False])
+
+        async def look(now):
+            app.tmdb.cache.clear()
+            return await watch.check(app.tmdb, app.opinions, lambda data: watch.send(web_ha, data), now)
+        async with aiohttp.ClientSession() as web_ha:
+            now = time.time()
+            await say("movie:21", "later")
+            await say("movie:16", "later")
+            app.opinions["movie:28"] = app.opinions["movie:21"] | {"title": "Film 28"}
+            del app.opinions["movie:28"]["on"]  # noted before this version
+            check("rien de nouveau : silence", await look(now) == (4, 0) and not events, events)
+            arrived.update({7, 28})
+            ha["status"] = 500
+            try:
+                await look(now)
+                lost = False
+            except aiohttp.ClientError:
+                lost = app.opinions["movie:7"]["on"] == [] and "told" not in app.opinions["movie:7"]
+            check("annonce perdue : retentée plus tard", lost)
+            ha["status"] = 200
+            events.clear()
+            check("deux titres arrivent : une seule annonce", await look(now) == (4, 2) and len(events) == 1 and events[0][0] == "ce_soir_disponible"
+                  and events[0][1]["message"] == "Maintenant disponibles : « Film 7 » (Disney+), « Film 28 » (HBO Max).", events)
+            check("pas annoncé deux fois", await look(now) == (4, 0) and len(events) == 1, events)
+            rows = (await get("/api/list?verdict=later"))[1]
+            check("la liste marque les nouveaux", {r["key"]: (r["new"], bool(r["on"])) for r in rows} == {"movie:7": (True, True), "movie:28": (True, True), "movie:21": (False, False), "movie:16": (False, True)}, rows)
+            arrived.clear()
+            await look(now)
+            arrived.add(7)
+            check("disparu puis revenu dans la semaine : pas de nouvelle annonce", await look(now + 5 * 86400) == (4, 0) and len(events) == 1)
+            arrived.clear()
+            await look(now)
+            arrived.add(7)
+            check("revenu des mois après : annoncé", await look(now + 90 * 86400) == (4, 1) and events[-1][1]["message"] == "« Film 7 » est maintenant sur Disney+.", events)
+            app.opinions["movie:500"] = app.opinions["movie:21"] | {"title": "Perdu"}
+            check("titre en panne : les autres sont contrôlés et montrés", (await look(now))[0] == 4 and {r["title"] for r in (await get("/api/list?verdict=later"))[1]} >= {"Perdu", "Film 21"})
+            arrived.clear()
+            app.tmdb.cache.clear()
+            for key in ("movie:500", "movie:28", "movie:21", "movie:16"):
+                del app.opinions[key]
         rows = (await get("/api/search?q=film"))[1]
         check("recherche : le titre, son abonnement, l'avis donné", [(r["key"], r["verdict"], r["on"]) for r in rows] == [("movie:11", "like", ["Prime Video"])], rows)
         rows = (await get("/api/search?q=acteur"))[1]

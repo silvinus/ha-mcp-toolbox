@@ -12,6 +12,15 @@ Propose des films et des séries compris dans tes abonnements en France : Netfli
 
 Avec l'intégration « Android TV Remote », mettre l'entité `remote.…` de la TV dans `tv_remote`. Le bouton allume la TV si besoin et ouvre l'application. Le titre reste à chercher dedans : ces applications ignorent l'adresse d'un titre reçue par cette télécommande.
 
+## Être prévenu quand un titre arrive
+
+Un titre mis dans « À voir » alors qu'aucun abonnement ne le propose est revérifié une fois par jour, à partir de 18 h. Le jour où il arrive, l'app envoie à Home Assistant l'événement `ce_soir_disponible`, à utiliser dans une automatisation :
+
+- `message` : la phrase à afficher, `count` : le nombre de titres, `image` : une affiche ;
+- `titles` : la liste, avec `title`, `on` (les abonnements), `key` et `poster`.
+
+Un titre déjà disponible quand il est ajouté n'est pas annoncé.
+
 ## Comment les titres sont choisis
 
 - Seuls les titres **inclus dans l'abonnement** sont proposés, jamais ceux en location ou à l'achat. La disponibilité est revérifiée pour chaque titre.

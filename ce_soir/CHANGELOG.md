@@ -1,5 +1,10 @@
 # Journal
 
+## 0.4.0
+
+- « À voir » : l'app vérifie chaque soir la liste et envoie l'événement `ce_soir_disponible` quand un titre arrive sur un abonnement.
+- La liste sépare ce qui se regarde maintenant de ce qui est en attente, et un titre disparu de TMDB ne la bloque plus.
+
 ## 0.3.1
 
 - Les découvertes viennent de genres différents, au lieu de trois fois le même.

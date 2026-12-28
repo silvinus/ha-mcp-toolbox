@@ -11,6 +11,7 @@ import aiohttp
 from aiohttp import web
 
 import picker
+import watch
 from picker import card, counted, pick
 from tmdb import PLATFORMS, Tmdb, TmdbError
 from tv import Tv, TvError
@@ -24,6 +25,7 @@ HERE = Path(__file__).parent
 KEY = re.compile(r"(movie|tv):(\d{1,9})")
 VERDICTS = ("like", "seen", "no", "later")
 AGAIN_S = 3 * 86400
+NEW_S = 14 * 86400
 
 
 class App:
@@ -34,11 +36,12 @@ class App:
         saved = json.loads(self.file.read_text(encoding="utf-8")) if self.file.exists() else {}
         self.opinions, self.shown = saved.get("opinions", {}), saved.get("shown", {})
         self.profile = saved.get("profile", {})  # answers of the questionnaire
+        self.checked = saved.get("checked", 0)  # last look at the "À voir" list
 
     def save(self):
         self.shown = {k: t for k, t in self.shown.items() if time.time() - t < AGAIN_S}
         partial = self.file.with_suffix(".partial")
-        partial.write_text(json.dumps({"opinions": self.opinions, "shown": self.shown, "profile": self.profile}, ensure_ascii=False), encoding="utf-8")
+        partial.write_text(json.dumps({"opinions": self.opinions, "shown": self.shown, "profile": self.profile, "checked": self.checked}, ensure_ascii=False), encoding="utf-8")
         partial.replace(self.file)
 
     async def index(self, request):
@@ -69,7 +72,15 @@ class App:
         async def now(key):
             kind, number = key.split(":")
             return card(kind, await self.tmdb.details(kind, number), await self.tmdb.providers(kind))
-        return web.json_response(await asyncio.gather(*(now(k) for k, _ in rows[:60])))
+        answers = await asyncio.gather(*(now(k) for k, _ in rows[:200]), return_exceptions=True)
+        cards, broken = [], [a for a in answers if isinstance(a, BaseException)]
+        if broken and (len(broken) == len(answers) or not all(isinstance(a, TmdbError) for a in broken)):
+            raise broken[0]
+        for (key, o), c in zip(rows, answers):
+            if isinstance(c, TmdbError):  # one title that TMDB lost does not hide the others
+                c = {"key": key, "kind": key.split(":")[0], "title": o["title"], "year": o["year"], "poster": o["poster"], "genres": [], "on": [], "text": ""}
+            cards.append(c | {"new": bool(c["on"]) and time.time() - o.get("arrived", 0) < NEW_S})
+        return web.json_response(cards)
 
     async def api_search(self, request):
         text = request.query["q"].strip()[:100]
@@ -106,6 +117,11 @@ class App:
             self.opinions[body["key"]] = {
                 "verdict": verdict, "at": time.time(), "title": d.get("title") or d.get("name") or "", "poster": d.get("poster_path") or "",
                 "year": (d.get("release_date") or d.get("first_air_date") or "")[:4], "genres": [g["id"] for g in d.get("genres", [])]}
+            if verdict == "later":  # where it is now, to notice the day it arrives
+                try:
+                    self.opinions[body["key"]]["on"] = picker.on(d, await self.tmdb.providers(kind))
+                except TmdbError:
+                    pass  # the first daily look will note it
         else:
             raise ValueError
         self.save()
@@ -153,8 +169,9 @@ class App:
             runner = web.AppRunner(self.pages(), access_log=None)
             await runner.setup()
             await web.TCPSite(runner, port=PORT).start()
+            looking = asyncio.create_task(watch.daily(self, self.tv.session))  # kept in a name, or Python may drop it
             log.info("Prêt, clé TMDB %s", "enregistrée" if self.tmdb.key else "à saisir dans la configuration")
-            await asyncio.Event().wait()
+            await looking
 
 
 if __name__ == "__main__":

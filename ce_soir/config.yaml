@@ -1,5 +1,5 @@
 name: Ce soir
-version: "0.3.1"
+version: "0.4.0"
 slug: ce_soir
 description: Propose des films et des séries disponibles sur tes abonnements
 url: https://github.com/silvinus/ha-mcp-toolbox

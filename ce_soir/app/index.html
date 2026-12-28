@@ -64,7 +64,7 @@ function pick(c, acts, after) {
   const text = $('p', {className: 'text', textContent: c.text || 'Pas de résumé en français.', onclick: () => text.classList.toggle('open')});
   const box = $('article', {className: 'pick'}, poster(c.poster, 'w342'),
     $('div', {}, $('h2', {textContent: c.title}), $('div', {className: 'dim', textContent: facts}),
-      $('div', {className: 'tags'}, ...(c.on.length ? c.on.map(p => $('span', {className: 'tag on', textContent: p})) : [$('span', {className: 'tag off', textContent: 'Plus dans tes abonnements'})]), ...c.genres.map(g => $('span', {className: 'tag', textContent: g}))),
+      $('div', {className: 'tags'}, ...(c.on.length ? c.on.map(p => $('span', {className: 'tag on', textContent: p})) : [$('span', {className: 'tag off', textContent: 'Pas dans tes abonnements'})]), ...c.genres.map(g => $('span', {className: 'tag', textContent: g}))),
       reason(c) && $('div', {className: 'dim', textContent: reason(c)})),
     $('div', {className: 'more'}, text));
   const said = $('div', {className: 'dim', role: 'status'});
@@ -100,6 +100,7 @@ function tile(c, acts = RATE) {
   }}, poster(c.poster, 'w342'), $('div', {}, $('b', {textContent: c.title}),
     $('span', {className: 'dim', textContent: [c.kind === 'tv' ? 'Série' : 'Film', c.year, c.note && `★ ${String(c.note).replace('.', ',')}`].filter(Boolean).join(' · ')}),
     $('span', {className: c.on.length ? 'where' : 'off', textContent: c.on.join(', ') || 'Pas dans tes abonnements'}),
+    c.new ? $('span', {className: 'new', textContent: 'Vient d’arriver'}) : null,
     c.discover && !c.why ? $('span', {className: 'new', textContent: reason(c)}) : null, mark));
   noted();
   return box;
@@ -148,7 +149,10 @@ const views = {
   },
   async later(mine) {
     const found = await api('api/list?verdict=later'); if (mine !== turn) return;
-    page.replaceChildren(...(found.length ? [$('div', {className: 'grid'}, ...found.map(c => tile(c, [["J'ai aimé", 'like'], ['Déjà vu', 'seen'], ['Pas pour moi', 'no'], ['Retirer', null]])))] : [$('div', {className: 'box', textContent: 'Ta liste est vide. Ouvre une proposition et appuie sur « À voir ».'})]));
+    const part = (title, text, rows) => rows.length ? [$('h2', {textContent: `${title} (${rows.length})`, style: 'margin-top:18px'}), text && note(text), $('div', {className: 'grid'}, ...rows.map(c => tile(c, [["J'ai aimé", 'like'], ['Déjà vu', 'seen'], ['Pas pour moi', 'no'], ['Retirer', null]])))].filter(Boolean) : [];
+    page.replaceChildren(...(found.length ? [...part('À regarder maintenant', '', found.filter(c => c.on.length).sort((a, b) => b.new - a.new)),
+        ...part('En attente', "Pas encore dans tes abonnements. L'app vérifie chaque soir et te prévient quand un titre arrive.", found.filter(c => !c.on.length))]
+      : [$('div', {className: 'box', textContent: 'Ta liste est vide. Ouvre une proposition ou cherche un titre, puis appuie sur « À voir ». Si ce titre n’est pas dans tes abonnements, tu seras prévenu le jour où il arrive.'})]));
   },
   async tastes(mine) {
     const [like, no] = await Promise.all([api('api/list?verdict=like'), api('api/list?verdict=no'), learn()]); if (mine !== turn) return;
