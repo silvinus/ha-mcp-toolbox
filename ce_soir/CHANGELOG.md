@@ -1,5 +1,9 @@
 # Journal
 
+## 0.3.1
+
+- Les découvertes viennent de genres différents, au lieu de trois fois le même.
+
 ## 0.3.0
 
 - Onglet « Recherche » : un titre, un acteur ou un réalisateur, avec l'abonnement où le regarder.

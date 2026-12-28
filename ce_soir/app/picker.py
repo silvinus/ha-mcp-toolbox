@@ -156,7 +156,13 @@ def ranked(kind, rows, opinions, profile, shown, genre):
                 + ((row.get("vote_average") or 6) - 6) * .35 + random.random() * .9)
     order = sorted((n for n in rows if f"{kind}:{n}" not in opinions), key=score, reverse=True)
     fresh, again = ([n for n in order if (f"{kind}:{n}" in shown) == late] for late in (False, True))
-    new = [n for n in fresh if rows[n][2]]
+    found, turn = {}, {}
+    for n in fresh:
+        if rows[n][2] and not rows[n][1]:
+            found.setdefault(rows[n][2], []).append(n)
+    for some in found.values():
+        turn |= {n: at for at, n in enumerate(some)}
+    new = sorted(turn, key=turn.get)  # one of each genre, then a second one of each
     mixed = [n for n in fresh if n not in new]
     for place, n in enumerate(new):
         mixed.insert(4 * place + 3, n)

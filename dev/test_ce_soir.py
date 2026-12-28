@@ -166,6 +166,9 @@ async def main():
         check("titres connus : films et séries, sans le genre refusé", len({r["key"] for r in rows}) == len(rows) >= 20 and {r["kind"] for r in rows} == {"movie", "tv"} and "28" not in genres and "10759" not in genres and "35" in genres, (len(rows), genres))
         check("questionnaire gardé après un redémarrage", server.App({"tmdb_key": KEY}).profile == app.profile)
         check("on peut compter à nouveau les anciennes", await profile({"forget": False}) == 200 and (await get("/api/state"))[1]["opinions"] == 4 and app.profile["genres"]["35"] == 1)
+        many = {n: [{"genre_ids": [35], "vote_average": 9 if n < 20 else 6}, [], 27 if n < 20 else 37 if n < 30 else 99] for n in range(10, 40)} | {n: [{"genre_ids": [35]}, [], None] for n in range(100, 130)}
+        order = picker.ranked("movie", many, {}, {}, {}, None)
+        check("découvertes de trois genres différents", {many[order[i]][2] for i in (3, 7, 11)} == {27, 37, 99} and not any(many[order[i]][2] for i in range(12) if i % 4 != 3), order[:12])
         ranks = lambda who: picker.ranked("movie", {1: [{"genre_ids": [35], "release_date": "1980-01-01", "original_language": "en"}, [], None], 2: [{"genre_ids": [35], "release_date": "2010-01-01", "original_language": "ja"}, [], None]}, {}, who, {}, None)
         check("vieux films et films d'Asie", all(ranks({"extras": {"old": -1}})[0] == 2 and ranks({"extras": {"asia": -1}})[0] == 1 for _ in range(20)))
         check("avis gardés après un redémarrage", server.App({"tmdb_key": KEY}).opinions == app.opinions)
