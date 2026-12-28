@@ -22,6 +22,11 @@ input{padding:11px 12px;border-radius:10px;border:1px solid var(--line);backgrou
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px;margin-top:12px}.mini{background:var(--card);border-radius:10px;overflow:hidden;font-size:13px;display:flex;flex-direction:column}.mini img,.mini .none{width:100%;aspect-ratio:2/3;object-fit:cover;background:var(--line)}.mini div{padding:8px;flex:1}.mini .btn{border:0;border-top:1px solid var(--line);border-radius:0}
 .box{background:var(--card);border-radius:14px;padding:16px}.box ol{padding-left:20px}
 footer{padding:20px 12px calc(20px + env(safe-area-inset-bottom));text-align:center;font-size:12px;color:var(--dim)}footer img{height:10px;margin-right:6px}
+.tile{background:var(--card);border:0;border-radius:10px;overflow:hidden;padding:0;color:inherit;font:13px/1.35 system-ui,sans-serif;text-align:left;cursor:pointer;display:flex;flex-direction:column}.tile img,.tile .none{width:100%;aspect-ratio:2/3;object-fit:cover;background:var(--line);display:block}.tile>div:last-child{padding:8px;display:grid;gap:2px}.tile b{font-size:14px}.tile .where{color:var(--ok)}.tile .off{color:var(--warn)}.tile .new{color:var(--accent)}.tile.done{opacity:.45}
+dialog{background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:14px;padding:4px;width:min(720px,calc(100vw - 16px));max-height:calc(100dvh - 24px);overflow:auto}dialog::backdrop{background:#000a}dialog .pick{margin:0}dialog .shut{display:block;margin:0 12px 12px auto}
+select{padding:10px 12px;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:inherit;font:inherit;max-width:100%}
+.ask{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--line)}.ask span{flex:1 1 130px}.seg{display:flex}.seg .btn{border-radius:0;padding:8px 10px;margin-left:-1px;font-size:14px}.seg .btn:first-child{border-radius:10px 0 0 10px}.seg .btn:last-child{border-radius:0 10px 10px 0}
+.mini .two{padding:0;flex:none;display:grid;grid-template-columns:1fr 1fr}.mini .two .btn+.btn{border-left:1px solid var(--line)}.next{position:sticky;bottom:0;background:var(--bg);padding:10px 0;display:flex;gap:8px;flex-wrap:wrap}.tick{display:flex;gap:10px;align-items:flex-start;margin:16px 0}.tick input{width:22px;height:22px;flex:none}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 @media(max-width:560px){.pick{grid-template-columns:96px 1fr;gap:12px}.pick .more{grid-column:1/-1}.acts{grid-template-columns:1fr 1fr;margin-top:0}.more p{margin:0}}
 </style>
@@ -33,10 +38,11 @@ footer{padding:20px 12px calc(20px + env(safe-area-inset-bottom));text-align:cen
 <script>
 const $ = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(k => k != null)); return e; };
 const page = document.getElementById('page'), tabs = document.getElementById('tabs');
-const TABS = {picks: 'Propositions', later: 'À voir', tastes: 'Mes goûts'};
-const want = Object.assign({kind: 'movie', family: false, short: false}, JSON.parse(localStorage.getItem('ce-soir') || '{}'));
-let tab = 'picks', turn = 0, cards = null, tv = false;
-const ready = api('api/state').then(s => tv = s.tv).catch(() => {});
+const TABS = {picks: 'Propositions', find: 'Recherche', later: 'À voir', tastes: 'Mes goûts'};
+const want = Object.assign({kind: 'movie', family: false, short: false, genre: ''}, JSON.parse(localStorage.getItem('ce-soir') || '{}'));
+let tab = 'picks', turn = 0, cards = null, tv = false, state = null, asked = '', results = [];
+const learn = () => api('api/state').then(s => { state = s; tv = s.tv; });
+const ready = learn().catch(() => {});
 
 async function api(path, body) {
   const r = await fetch(path, body ? {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Ce-Soir': '1'}, body: JSON.stringify(body)} : {});
@@ -52,14 +58,14 @@ function trouble(e) {
 const poster = (p, size) => p ? $('img', {src: `https://image.tmdb.org/t/p/${size}${p}`, alt: '', loading: 'lazy', referrerPolicy: 'no-referrer'}) : $('div', {className: 'none'});
 const time = m => m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}` : `${m} min`;
 
-function pick(c, acts) {
+function pick(c, acts, after) {
   const facts = [c.year, c.minutes && (c.kind === 'tv' ? `épisodes de ${time(c.minutes)}` : time(c.minutes)), c.seasons && `${c.seasons} saison${c.seasons > 1 ? 's' : ''}`,
     c.note && `★ ${String(c.note).replace('.', ',')}`, c.age && (c.age === 'U' || c.age === 'TP' ? 'tous publics' : `dès ${c.age} ans`)].filter(Boolean).join(' · ');
   const text = $('p', {className: 'text', textContent: c.text || 'Pas de résumé en français.', onclick: () => text.classList.toggle('open')});
   const box = $('article', {className: 'pick'}, poster(c.poster, 'w342'),
     $('div', {}, $('h2', {textContent: c.title}), $('div', {className: 'dim', textContent: facts}),
       $('div', {className: 'tags'}, ...(c.on.length ? c.on.map(p => $('span', {className: 'tag on', textContent: p})) : [$('span', {className: 'tag off', textContent: 'Plus dans tes abonnements'})]), ...c.genres.map(g => $('span', {className: 'tag', textContent: g}))),
-      c.why && $('div', {className: 'dim', textContent: `Parce que tu as aimé « ${c.why} »`})),
+      reason(c) && $('div', {className: 'dim', textContent: reason(c)})),
     $('div', {className: 'more'}, text));
   const said = $('div', {className: 'dim', role: 'status'});
   const opens = tv && c.on.length ? $('div', {className: 'acts'}, ...c.on.map(p => $('button', {className: 'btn play', textContent: `Ouvrir ${p} sur la TV`, onclick: async e => {
@@ -68,56 +74,134 @@ function pick(c, acts) {
     catch (x) { said.textContent = x.message; }
     b.disabled = false;
   }}))) : null;
-  const bar = $('div', {className: 'acts'}, ...acts.map(([label, verdict]) => $('button', {className: 'btn', textContent: label, onclick: async () => {
+  const bar = $('div', {className: 'acts'}, ...acts.map(([label, verdict]) => $('button', {className: 'btn', textContent: label, ariaPressed: String(c.verdict === verdict && verdict !== null), onclick: async () => {
     bar.querySelectorAll('button').forEach(b => b.disabled = true);
-    try {
-      await api('api/opinion', {key: c.key, verdict});
-      if (cards) cards = cards.filter(x => x.key !== c.key);
-      box.replaceWith($('div', {className: 'box dim', style: 'margin-bottom:12px', textContent: `${c.title} : ${verdict === null ? 'retiré de la liste' : `noté « ${label} »`}`}));
-    } catch (e) { bar.querySelectorAll('button').forEach(b => b.disabled = false); bar.append(trouble(e)); }
+    try { await api('api/opinion', {key: c.key, verdict}); c.verdict = verdict; said.textContent = ''; after(label, verdict); }
+    catch (e) { said.replaceChildren(trouble(e)); }
+    bar.querySelectorAll('button').forEach(b => b.disabled = false);
   }})));
   const foot = $('div', {className: 'foot'}, opens, said, bar); box.append(foot);
   if (matchMedia('(min-width:561px)').matches) box.children[1].append(box.querySelector('.more'), foot);
   return box;
 }
 
+const reason = c => c.why ? `Parce que tu as aimé « ${c.why} »` : c.discover ? `Pour découvrir : ${c.discover}` : '';
+const RATE = [['À voir', 'later'], ["J'ai aimé", 'like'], ['Déjà vu', 'seen'], ['Pas pour moi', 'no']];
+const NOTED = {later: 'dans « À voir »', like: 'aimé', seen: 'déjà vu', no: 'pas pour toi'};
+
+function tile(c, acts = RATE) {
+  const mark = $('span', {className: 'dim'}), noted = () => { mark.textContent = c.verdict ? `Noté : ${NOTED[c.verdict]}` : ''; mark.hidden = !c.verdict; };
+  const box = $('button', {className: 'tile', onclick: () => {
+    const shut = $('button', {className: 'btn shut', textContent: 'Fermer', onclick: () => win.close()});
+    const win = $('dialog', {ariaLabel: c.title, onclick: e => { if (e.target === win) win.close(); }, onclose: () => win.remove()}, pick(c, acts, (label, verdict) => {
+      noted(); box.classList.add('done'); if (verdict === null) box.remove(); win.close();
+    }), shut);
+    document.body.append(win); win.showModal();
+  }}, poster(c.poster, 'w342'), $('div', {}, $('b', {textContent: c.title}),
+    $('span', {className: 'dim', textContent: [c.kind === 'tv' ? 'Série' : 'Film', c.year, c.note && `★ ${String(c.note).replace('.', ',')}`].filter(Boolean).join(' · ')}),
+    $('span', {className: c.on.length ? 'where' : 'off', textContent: c.on.join(', ') || 'Pas dans tes abonnements'}),
+    c.discover && !c.why ? $('span', {className: 'new', textContent: reason(c)}) : null, mark));
+  noted();
+  return box;
+}
+const note = text => $('p', {className: 'dim', textContent: text});
+
 const views = {
   async picks(mine) {
-    const list = $('div');
-    const load = async again => {
-      const me = ++turn;
-      if (again || !cards) {
-        list.replaceChildren($('p', {className: 'dim', textContent: 'Je cherche…'}));
-        try { const found = await api(`api/picks?kind=${want.kind}&family=${+want.family}&short=${+want.short}`); if (me !== turn) return; cards = found; }
-        catch (e) { if (me === turn) list.replaceChildren(trouble(e)); return; }
-      }
-      list.replaceChildren(...(cards.length ? cards.map(c => pick(c, [['À voir', 'later'], ["J'ai aimé", 'like'], ['Déjà vu', 'seen'], ['Pas pour moi', 'no']])) : [$('div', {className: 'box', textContent: 'Rien ne correspond. Enlève un filtre et réessaie.'})]));
+    const list = $('div', {className: 'grid'}), said = $('div', {role: 'status'}), more = $('button', {className: 'btn main', textContent: "Encore plus d'idées", hidden: true, onclick: () => load(true)});
+    const load = async add => {
+      const me = ++turn; more.disabled = true;
+      if (!add) list.replaceChildren();
+      said.replaceChildren(note('Je cherche…'));
+      let found = [];
+      try { found = await api(`api/picks?kind=${want.kind}&family=${+want.family}&short=${+want.short}&genre=${want.genre}`); }
+      catch (e) { if (me === turn) { said.replaceChildren(trouble(e)); more.disabled = false; } return; }
+      if (me !== turn) return;
+      const had = new Set(add ? cards.map(c => c.key) : []); found = found.filter(c => !had.has(c.key));
+      cards = [...(add ? cards : []), ...found]; list.append(...found.map(c => tile(c)));
+      said.replaceChildren(...(found.length ? [] : [$('div', {className: 'box', textContent: add ? "Je n'ai plus d'autre idée avec ces filtres." : 'Rien ne correspond. Enlève un filtre et réessaie.'})]));
+      more.hidden = !found.length; more.disabled = false;
     };
-    const toggle = (label, on, change) => $('button', {className: 'btn', textContent: label, ariaPressed: String(on), onclick: () => { change(); localStorage.setItem('ce-soir', JSON.stringify(want)); cards = null; show(); }});
-    page.replaceChildren($('div', {className: 'bar'},
-      toggle('Films', want.kind === 'movie', () => want.kind = 'movie'), toggle('Séries', want.kind === 'tv', () => want.kind = 'tv'),
-      toggle('En famille', want.family, () => want.family = !want.family), toggle('Court', want.short, () => want.short = !want.short),
-      $('span', {className: 'gap'}), $('button', {className: 'btn main', textContent: "D'autres idées", onclick: () => load(true)})), list);
-    await load(false);
+    const change = edit => { edit(); localStorage.setItem('ce-soir', JSON.stringify(want)); cards = null; show(); };
+    const toggle = (label, on, edit) => $('button', {className: 'btn', textContent: label, ariaPressed: String(on), onclick: () => change(edit)});
+    const kind = k => () => { want.kind = k; want.genre = ''; }, rows = state ? state.choices[want.kind] : [];
+    if (!rows.some(([g]) => String(g) === want.genre)) want.genre = '';
+    const genre = $('select', {ariaLabel: 'Catégorie', onchange: () => change(() => want.genre = genre.value)}, $('option', {value: '', textContent: 'Toutes les catégories'}), ...rows.map(([g, n]) => $('option', {value: g, textContent: n})));
+    genre.value = want.genre;
+    page.replaceChildren(...[state && state.key && !state.profile.done && $('div', {className: 'box', style: 'margin-bottom:14px'}, $('h2', {textContent: 'Faisons connaissance'}),
+        note('Deux minutes de questions sur tes goûts, et les propositions partent sur de bonnes bases.'), $('button', {className: 'btn main', textContent: 'Commencer', onclick: quiz})),
+      $('div', {className: 'bar'}, toggle('Films', want.kind === 'movie', kind('movie')), toggle('Séries', want.kind === 'tv', kind('tv')),
+        toggle('En famille', want.family, () => want.family = !want.family), toggle('Court', want.short, () => want.short = !want.short), genre,
+        $('span', {className: 'gap'}), $('button', {className: 'btn', textContent: "D'autres idées", onclick: () => load(false)})), list, said, $('div', {className: 'bar', style: 'margin-top:14px;justify-content:center'}, more)].filter(Boolean));
+    if (cards && cards.length) { list.append(...cards.map(c => tile(c))); more.hidden = false; } else await load(false);
+  },
+  async find() {
+    const field = $('input', {type: 'search', placeholder: 'Un titre, un acteur, un réalisateur', ariaLabel: 'Chercher', value: asked}), said = $('div', {role: 'status'}), list = $('div', {className: 'grid'});
+    let wait, last = 0;
+    const draw = () => { list.replaceChildren(...results.map(c => tile(c))); said.replaceChildren(...(asked.trim().length < 2 ? [note('Cherche un film ou une série : tu verras sur quel abonnement le regarder.')] : results.length ? [] : [note('Aucun titre trouvé.')])); };
+    field.oninput = () => { clearTimeout(wait); wait = setTimeout(async () => {
+      const me = ++last; asked = field.value; said.replaceChildren(note('Je cherche…'));
+      try { const rows = await api('api/search?q=' + encodeURIComponent(asked)); if (me === last) { results = rows; draw(); } }
+      catch (e) { if (me === last) { list.replaceChildren(); said.replaceChildren(trouble(e)); } }
+    }, 400); };
+    page.replaceChildren(field, said, list); draw(); field.focus();
   },
   async later(mine) {
     const found = await api('api/list?verdict=later'); if (mine !== turn) return;
-    page.replaceChildren(...(found.length ? found.map(c => pick(c, [["J'ai aimé", 'like'], ['Déjà vu', 'seen'], ['Pas pour moi', 'no'], ['Retirer', null]])) : [$('div', {className: 'box', textContent: 'Ta liste est vide. Appuie sur « À voir » sous une proposition.'})]));
+    page.replaceChildren(...(found.length ? [$('div', {className: 'grid'}, ...found.map(c => tile(c, [["J'ai aimé", 'like'], ['Déjà vu', 'seen'], ['Pas pour moi', 'no'], ['Retirer', null]])))] : [$('div', {className: 'box', textContent: 'Ta liste est vide. Ouvre une proposition et appuie sur « À voir ».'})]));
   },
   async tastes(mine) {
-    const field = $('input', {type: 'search', placeholder: 'Un film ou une série que tu as aimé', ariaLabel: 'Chercher un titre'}), found = $('div', {className: 'grid'}), all = $('div');
-    let wait, last = 0;
-    const mini = (r, label, verdict, after) => { const b = $('button', {className: 'btn', textContent: label, disabled: r.verdict === verdict && verdict !== null, onclick: async () => { b.disabled = true; try { await api('api/opinion', {key: r.key, verdict}); after(b); refresh(); } catch (e) { b.disabled = false; all.prepend(trouble(e)); } }}); return $('div', {className: 'mini'}, poster(r.poster, 'w185'), $('div', {textContent: `${r.title}${r.year ? ` (${r.year})` : ''}`}), b); };
-    const refresh = async () => {
-      const [like, no] = await Promise.all(['like', 'no'].map(v => api('api/list?verdict=' + v))); if (mine !== turn) return;
-      const part = (title, rows) => rows.length ? [$('h2', {textContent: `${title} (${rows.length})`, style: 'margin-top:24px'}), $('div', {className: 'grid'}, ...rows.map(r => mini(r, 'Retirer', null, () => {})))] : [];
-      all.replaceChildren(...part("J'ai aimé", like), ...part('Pas pour moi', no));
-    };
-    field.oninput = () => { clearTimeout(wait); wait = setTimeout(async () => { const me = ++last; try { const rows = await api('api/search?q=' + encodeURIComponent(field.value)); if (me === last) found.replaceChildren(...rows.map(r => mini(r, "J'ai aimé", 'like', b => b.textContent = 'Ajouté'))); } catch (e) { found.replaceChildren(trouble(e)); } }, 350); };
-    page.replaceChildren($('p', {className: 'dim', textContent: 'Ajoute une dizaine de titres que tu as aimés : les propositions deviendront vite meilleures.'}), field, found, all);
-    await refresh();
+    const [like, no] = await Promise.all([api('api/list?verdict=like'), api('api/list?verdict=no'), learn()]); if (mine !== turn) return;
+    const names = test => state.tastes.filter(([, v]) => test(v)).map(([n]) => $('span', {className: 'tag', textContent: n}));
+    const line = (title, rows) => rows.length ? [$('div', {className: 'dim', textContent: title, style: 'margin-top:10px'}), $('div', {className: 'tags'}, ...rows)] : [];
+    const again = async forget => { try { await api('api/profile', {forget}); cards = null; show(); } catch (e) { page.prepend(trouble(e)); } };
+    const part = (title, rows) => rows.length ? [$('h2', {textContent: `${title} (${rows.length})`, style: 'margin-top:24px'}), $('div', {className: 'grid'}, ...rows.map(row))] : [];
+    const row = r => { const b = $('button', {className: 'btn', textContent: 'Retirer', onclick: async () => { b.disabled = true; try { await api('api/opinion', {key: r.key, verdict: null}); cards = null; show(); } catch (e) { b.disabled = false; page.prepend(trouble(e)); } }});
+      return $('div', {className: 'mini'}, poster(r.poster, 'w185'), $('div', {textContent: `${r.title}${r.year ? ` (${r.year})` : ''}`}), b); };
+    page.replaceChildren($('div', {className: 'box'}, $('h2', {textContent: "Ce que l'app a compris"}), ...line('Tu aimes', names(v => v >= .15)), ...line('Tu évites', names(v => v <= -.15)),
+        note(`${state.opinions} réponse${state.opinions > 1 ? 's' : ''} sur des titres guide${state.opinions > 1 ? 'nt' : ''} les propositions.${state.unused ? ` ${state.unused} plus ancienne${state.unused > 1 ? 's' : ''} ne compte${state.unused > 1 ? 'nt' : ''} plus.` : ''}`),
+        $('div', {className: 'bar', style: 'margin-bottom:0'}, $('button', {className: 'btn main', textContent: state.profile.done ? 'Refaire le questionnaire' : 'Répondre au questionnaire', onclick: quiz}),
+          state.unused ? $('button', {className: 'btn', textContent: 'Compter aussi les anciennes', onclick: () => again(false)}) : null)),
+      ...part("J'ai aimé", like), ...part('Pas pour moi', no));
   },
 };
+
+async function quiz() {
+  const mine = ++turn;
+  try { await learn(); } catch (e) { return page.replaceChildren(trouble(e)); }
+  if (mine !== turn) return;
+  const said = {genres: {...state.profile.genres}, extras: {...state.profile.extras}};
+  const ask = (part, id, name) => {
+    const seg = $('div', {className: 'seg', role: 'group', ariaLabel: name}, ...[["J'aime", 1], ['Ça dépend', 0], ['Non', -1]].map(([label, v]) => $('button', {className: 'btn', textContent: label, ariaPressed: String((said[part][id] || 0) === v), onclick: e => {
+      said[part][id] = v; seg.querySelectorAll('button').forEach(b => b.ariaPressed = String(b === e.currentTarget)); }})));
+    return $('div', {className: 'ask'}, $('span', {textContent: name}), seg);
+  };
+  const forget = $('input', {type: 'checkbox', checked: !state.profile.done}), trace = $('div', {role: 'status'});
+  const next = $('button', {className: 'btn main', textContent: 'Suivant : quelques titres', onclick: async () => {
+    next.disabled = true;
+    try { await api('api/profile', {...said, ...(state.opinions && forget.checked ? {forget: true} : {})}); cards = null; if (mine === turn) titles(1); }
+    catch (e) { trace.replaceChildren(trouble(e)); next.disabled = false; }
+  }});
+  page.replaceChildren($('h2', {textContent: '1. Tes genres'}), note('« Non » : ce genre ne sera presque plus proposé. « Ça dépend » : l\'app en glissera de temps en temps.'),
+    ...state.genres.map(([g, n]) => ask('genres', g, n)), $('h2', {textContent: 'Et aussi', style: 'margin-top:20px'}), ...state.extras.map(([g, n]) => ask('extras', g, n)),
+    state.opinions ? $('label', {className: 'tick'}, forget, $('span', {}, `Repartir de zéro : ${state.opinions > 1 ? `mes ${state.opinions} réponses` : 'ma réponse'} d'avant ne ${state.opinions > 1 ? 'guident' : 'guide'} plus les propositions.`, $('div', {className: 'dim', textContent: 'Elles restent dans tes listes, et tu peux revenir en arrière dans « Mes goûts ».'}))) : null || '', trace, $('div', {className: 'next'}, next));
+  scrollTo(0, 0);
+}
+async function titles(number) {
+  const mine = ++turn; page.replaceChildren(note('Je choisis des titres connus…')); scrollTo(0, 0);
+  let rows; try { rows = await api('api/famous?page=' + number); } catch (e) { if (mine === turn) page.replaceChildren(trouble(e)); return; }
+  if (mine !== turn) return;
+  const row = r => {
+    const box = $('div', {className: 'two'}, ...[['Aimé', 'like'], ['Bof', 'no']].map(([label, verdict]) => $('button', {className: 'btn', textContent: label, ariaPressed: 'false', ariaLabel: `${label} : ${r.title}`, onclick: async e => {
+      const b = e.currentTarget, off = b.ariaPressed === 'true', all = [...box.children]; all.forEach(x => x.disabled = true);
+      try { await api('api/opinion', {key: r.key, verdict: off ? null : verdict}); all.forEach(x => x.ariaPressed = String(x === b && !off)); } catch (x) { trace.replaceChildren(trouble(x)); }
+      all.forEach(x => x.disabled = false);
+    }})));
+    return $('div', {className: 'mini'}, poster(r.poster, 'w185'), $('div', {textContent: `${r.title}${r.year ? ` (${r.year})` : ''}`}), box);
+  }, trace = $('div', {role: 'status'});
+  page.replaceChildren($('h2', {textContent: '2. Des titres connus'}), note('Réponds seulement pour ceux que tu as vus, et passe les autres. Tout est enregistré au fur et à mesure.'), $('div', {className: 'grid'}, ...rows.map(row)), trace,
+    $('div', {className: 'next'}, $('button', {className: 'btn main', textContent: "C'est bon, voir mes propositions", onclick: async () => { cards = null; tab = 'picks'; await learn().catch(() => {}); show(); }}), $('button', {className: 'btn', textContent: "D'autres titres", onclick: () => titles(number + 1)})));
+}
 async function show() {
   const mine = ++turn;
   tabs.replaceChildren(...Object.entries(TABS).map(([id, label]) => $('button', {role: 'tab', textContent: label, ariaSelected: String(id === tab), onclick: () => { tab = id; page.replaceChildren($('p', {className: 'dim', textContent: 'Chargement…'})); show(); }})));

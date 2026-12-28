@@ -70,9 +70,14 @@ async def fake(request):
         page = int(q.get("page", 1))
         ids = range(page * 20 - 19, page * 20 + 1) if parts[0] == "discover" else range(901, 911)
         return web.json_response({"total_pages": 6, "results": [
-            {"id": n, "vote_average": 7, "vote_count": 500, "genre_ids": [title("movie", n)["genres"][0]["id"]]} for n in ids]})
+            {"id": n, "title": f"Titre {n}", "vote_average": 7, "vote_count": 500, "genre_ids": [title("movie", n)["genres"][0]["id"]]} for n in ids]})
+    if parts[0] == "person":
+        return web.json_response({"cast": [{"media_type": "movie", "id": 21, "vote_count": 9}, {"media_type": "movie", "id": 16, "vote_count": 8}, {"media_type": "movie", "id": 21, "vote_count": 9}],
+                                  "crew": [{"media_type": "tv", "id": 18, "vote_count": 5, "job": "Director"}, {"media_type": "movie", "id": 22, "job": "Editor"}]})
+    if q.get("query") == "acteur":
+        return web.json_response({"results": [{"media_type": "person", "id": 5, "name": "X"}]})
     if parts[0] == "search":
-        return web.json_response({"results": [{"media_type": "person", "id": 1, "name": "X"}, {"media_type": "movie", "id": 11, "title": "Film 11"}]})
+        return web.json_response({"results": [{"media_type": "movie", "id": 11, "title": "Film 11"}, {"media_type": "person", "id": 1, "name": "X"}]})
     if parts[1] == "500":
         return web.json_response({}, status=500)
     return web.json_response(title(parts[0], int(parts[1])))
@@ -110,7 +115,7 @@ async def main():
                     app.shown = {}
                     status, rows = await get(f"/api/picks?kind={kind}&family={family}&short={short}")
                     numbers = [int(r["key"].split(":")[1]) for r in rows]
-                    ok = status == 200 and len(set(numbers)) == 5 and all(r["on"] and n % 7 for r, n in zip(rows, numbers))
+                    ok = status == 200 and len(set(numbers)) == 12 and all(r["on"] and n % 7 for r, n in zip(rows, numbers))
                     ok = ok and (not family or all(n % 3 and n % 5 for n in numbers)) and (not short or all(0 < r["minutes"] <= picker.SHORT[kind] for r in rows))
                     check(f"{kind} famille={family} court={short}", ok, rows)
         sent = [q for p, q in asked if p == "/discover/movie"][-1]
@@ -121,8 +126,12 @@ async def main():
         check("avis enregistrés", [await say("movie:11", "like"), await say("movie:12", "no"), await say("movie:13", "seen"), await say("movie:7", "later")] == [200] * 4)
         check("sans l'en-tête de la page : refusé", await say("movie:14", "like", {}) == 403)
         check("clé ou avis inventés : refusés", [await say("../x", "like"), await say("movie:1", "autre")] == [400, 400])
-        taste = picker.tastes(app.opinions)
-        check("goûts : aimé positif, refusé négatif", taste[16] == 1 and taste[28] < 0, taste)
+        said = app.opinions
+        taste = picker.tastes(said, {})
+        check("goûts : aimé positif, refusé négatif, un seul titre ne suffit pas à écarter un genre", 0 < taste[16] < .5 and -.2 < taste[28] < 0, taste)
+        taste = picker.tastes(said, {"genres": {"28": 1, "37": -1}})
+        check("le questionnaire l'emporte sur un titre", taste[28] > .5 and taste[37] == -1, taste)
+        check("repartir de zéro : les anciens avis ne comptent plus", picker.tastes(said, {"since": 9e9}) == {}, "")
         app.shown = {}
         seen = [r for _ in range(6) for r in (await get("/api/picks"))[1]]
         check("un titre noté ne revient pas", not {r["key"] for r in seen} & set(app.opinions), "")
@@ -130,7 +139,35 @@ async def main():
         later = (await get("/api/list?verdict=later"))[1]
         check("à voir : signale un titre sorti des abonnements", len(later) == 1 and later[0]["on"] == [], later)
         rows = (await get("/api/search?q=film"))[1]
-        check("recherche sans les personnes", [(r["key"], r["verdict"]) for r in rows] == [("movie:11", "like")], rows)
+        check("recherche : le titre, son abonnement, l'avis donné", [(r["key"], r["verdict"], r["on"]) for r in rows] == [("movie:11", "like", ["Prime Video"])], rows)
+        rows = (await get("/api/search?q=acteur"))[1]
+        check("recherche d'une personne : ses titres, abonnements d'abord, sans doublon", sorted(r["key"] for r in rows) == ["movie:16", "movie:21", "tv:18"] and [bool(r["on"]) for r in rows] == [True, True, False], rows)
+        check("recherche vide", (await get("/api/search?q=")) == (200, []))
+        app.shown = {}
+        rows = (await get("/api/picks?genre=37"))[1]
+        check("catégorie demandée à TMDB", [q for p, q in asked if p == "/discover/movie"][-1]["with_genres"] == "37" and len(rows) == 12, rows)
+        async with web_.get("/api/picks?genre=999") as r:
+            check("catégorie inventée : refusée", r.status == 400)
+
+        async def profile(body, headers=head):
+            async with web_.post("/api/profile", json=body, headers=headers) as r:
+                return r.status
+        check("questionnaire : réponses inventées ou autre site refusés", [await profile({"genres": {"1": 1}}), await profile({"genres": {"28": 5}}), await profile({"extras": {"x": 1}}), await profile({}, {})] == [400, 400, 400, 403])
+        before = dict(app.opinions)
+        check("questionnaire enregistré, rien d'effacé", await profile({"genres": {"28": -1, "35": 1}, "extras": {"asia": -1}, "forget": True}) == 200 and app.opinions == before)
+        now = (await get("/api/state"))[1]
+        check("état : goûts lisibles, anciennes réponses à part", now["opinions"] == 0 and now["unused"] == 4 and ["Comédie", 1] in now["tastes"] and ["Action", -1] in now["tastes"], now)
+        app.shown = {}
+        rows = [r for _ in range(3) for r in (await get("/api/picks"))[1]]
+        check("genre refusé presque absent, genres inconnus glissés, titres notés absents", not any(28 in r["genre_ids"] for r in rows) and any(r["discover"] for r in rows) and not {r["key"] for r in rows} & set(before), [(r["key"], r["genre_ids"], r["discover"]) for r in rows])
+        asked.clear()
+        rows = (await get("/api/famous?page=2"))[1]
+        genres = {q.get("with_genres") for p, q in asked if p.startswith("/discover")}
+        check("titres connus : films et séries, sans le genre refusé", len({r["key"] for r in rows}) == len(rows) >= 20 and {r["kind"] for r in rows} == {"movie", "tv"} and "28" not in genres and "10759" not in genres and "35" in genres, (len(rows), genres))
+        check("questionnaire gardé après un redémarrage", server.App({"tmdb_key": KEY}).profile == app.profile)
+        check("on peut compter à nouveau les anciennes", await profile({"forget": False}) == 200 and (await get("/api/state"))[1]["opinions"] == 4 and app.profile["genres"]["35"] == 1)
+        ranks = lambda who: picker.ranked("movie", {1: [{"genre_ids": [35], "release_date": "1980-01-01", "original_language": "en"}, [], None], 2: [{"genre_ids": [35], "release_date": "2010-01-01", "original_language": "ja"}, [], None]}, {}, who, {}, None)
+        check("vieux films et films d'Asie", all(ranks({"extras": {"old": -1}})[0] == 2 and ranks({"extras": {"asia": -1}})[0] == 1 for _ in range(20)))
         check("avis gardés après un redémarrage", server.App({"tmdb_key": KEY}).opinions == app.opinions)
         check("avis retiré", await say("movie:7", None) == 200 and "movie:7" not in app.opinions)
         rated = lambda fr, us: picker.for_family("tv", {"content_ratings": {"results": [{"iso_3166_1": "FR", "rating": fr}, {"iso_3166_1": "US", "rating": us}]}})

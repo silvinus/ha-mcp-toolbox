@@ -1,5 +1,12 @@
 # Journal
 
+## 0.3.0
+
+- Onglet « Recherche » : un titre, un acteur ou un réalisateur, avec l'abonnement où le regarder.
+- Douze propositions au lieu de cinq, « Encore plus d'idées » à la suite, et choix de la catégorie.
+- Questionnaire de goûts, qui peut repartir de zéro sans effacer les anciennes réponses.
+- Un seul « Pas pour moi » ne suffit plus à écarter tout un genre, et les genres jamais proposés sont glissés parmi les autres.
+
 ## 0.2.0
 
 - Bouton pour ouvrir Netflix, Prime Video, Disney+ ou HBO Max sur une Android TV.

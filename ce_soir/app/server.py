@@ -10,7 +10,8 @@ from pathlib import Path
 import aiohttp
 from aiohttp import web
 
-from picker import card, pick
+import picker
+from picker import card, counted, pick
 from tmdb import PLATFORMS, Tmdb, TmdbError
 from tv import Tv, TvError
 
@@ -32,11 +33,12 @@ class App:
         self.file = DATA / "avis.json"
         saved = json.loads(self.file.read_text(encoding="utf-8")) if self.file.exists() else {}
         self.opinions, self.shown = saved.get("opinions", {}), saved.get("shown", {})
+        self.profile = saved.get("profile", {})  # answers of the questionnaire
 
     def save(self):
         self.shown = {k: t for k, t in self.shown.items() if time.time() - t < AGAIN_S}
         partial = self.file.with_suffix(".partial")
-        partial.write_text(json.dumps({"opinions": self.opinions, "shown": self.shown}, ensure_ascii=False), encoding="utf-8")
+        partial.write_text(json.dumps({"opinions": self.opinions, "shown": self.shown, "profile": self.profile}, ensure_ascii=False), encoding="utf-8")
         partial.replace(self.file)
 
     async def index(self, request):
@@ -45,8 +47,12 @@ class App:
     async def api_picks(self, request):
         q = request.query
         kind = "tv" if q.get("kind") == "tv" else "movie"
+        genre = int(q["genre"]) if q.get("genre") else None
+        if genre and genre not in picker.CHOICES[kind]:
+            raise ValueError
         self.save()
-        found = await pick(self.tmdb, kind, q.get("family") == "1", q.get("short") == "1", self.opinions, self.shown)
+        found = await pick(self.tmdb, kind, q.get("family") == "1", q.get("short") == "1", self.opinions, self.shown,
+                           self.profile, genre)
         self.shown.update({c["key"]: time.time() for c in found})
         self.save()
         return web.json_response(found)
@@ -67,12 +73,27 @@ class App:
 
     async def api_search(self, request):
         text = request.query["q"].strip()[:100]
-        rows = (await self.tmdb.get("/search/multi", query=text, language="fr-FR", include_adult="false"))["results"] if len(text) > 1 else []
-        return web.json_response([
-            {"key": f"{r['media_type']}:{r['id']}", "title": r.get("title") or r.get("name"), "poster": r.get("poster_path") or "",
-             "year": (r.get("release_date") or r.get("first_air_date") or "")[:4], "kind": r["media_type"],
-             "verdict": self.opinions.get(f"{r['media_type']}:{r['id']}", {}).get("verdict")}
-            for r in rows if r["media_type"] in ("movie", "tv")][:10])
+        found = await picker.search(self.tmdb, text) if len(text) > 1 else []
+        return web.json_response([c | {"verdict": self.opinions.get(c["key"], {}).get("verdict")} for c in found])
+
+    async def api_famous(self, request):
+        return web.json_response(await picker.famous(self.tmdb, self.opinions, self.profile, max(1, min(int(request.query.get("page", 1)), 20))))
+
+    async def api_profile(self, request):
+        """The answers of the questionnaire. "forget": older opinions stay in the lists but no longer guide the choice."""
+        body = await request.json()
+        names = {"genres": {str(g) for g in picker.GENRES | picker.TV_ONLY}, "extras": set(picker.EXTRAS)}
+        new = dict(self.profile)
+        for part, known in names.items():
+            if part in body:
+                if not set(body[part]) <= known or not all(v in (-1, 0, 1) for v in body[part].values()):
+                    raise ValueError
+                new |= {part: body[part], "done": time.time()}
+        if "forget" in body:
+            new["since"] = time.time() if body["forget"] else 0
+        self.profile = new
+        self.save()
+        return web.json_response({})
 
     async def api_opinion(self, request):
         body = await request.json()
@@ -91,7 +112,14 @@ class App:
         return web.json_response({"liked": sum(o["verdict"] == "like" for o in self.opinions.values())})
 
     async def api_state(self, request):
-        return web.json_response({"key": bool(self.tmdb.key), "tv": bool(self.tv.entity), "liked": sum(o["verdict"] == "like" for o in self.opinions.values())})
+        names, used = picker.GENRES | picker.TV_ONLY, counted(self.opinions, self.profile)
+        taste = sorted(picker.tastes(self.opinions, self.profile).items(), key=lambda r: -r[1])
+        return web.json_response({
+            "key": bool(self.tmdb.key), "tv": bool(self.tv.entity), "liked": sum(o["verdict"] == "like" for o in self.opinions.values()),
+            "genres": [[g, n] for g, n in names.items()], "extras": list(picker.EXTRAS.items()),
+            "choices": {kind: [[g, n] for g, n in rows.items()] for kind, rows in picker.CHOICES.items()},
+            "profile": {k: self.profile.get(k) for k in ("genres", "extras", "done")}, "opinions": len(used), "unused": len(self.opinions) - len(used),
+            "tastes": [[names[g], round(v, 2)] for g, v in taste if g in names]})
 
     async def api_open(self, request):
         await self.tv.open((await request.json())["platform"])
@@ -116,7 +144,8 @@ class App:
         app = web.Application(middlewares=[self.guard])
         app.add_routes([
             web.get("/", self.index), web.get("/api/state", self.api_state), web.get("/api/picks", self.api_picks),
-            web.get("/api/list", self.api_list), web.get("/api/search", self.api_search), web.post("/api/opinion", self.api_opinion), web.post("/api/open", self.api_open)])
+            web.get("/api/list", self.api_list), web.get("/api/search", self.api_search),
+            web.get("/api/famous", self.api_famous), web.post("/api/profile", self.api_profile), web.post("/api/opinion", self.api_opinion), web.post("/api/open", self.api_open)])
         return app
 
     async def run(self):

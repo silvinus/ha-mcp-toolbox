@@ -1,6 +1,6 @@
 # Ce soir
 
-Propose cinq films ou séries compris dans tes abonnements en France : Netflix, Prime Video, Disney+, HBO Max.
+Propose des films et des séries compris dans tes abonnements en France : Netflix, Prime Video, Disney+, HBO Max.
 
 ## Mise en route
 
@@ -15,6 +15,8 @@ Avec l'intégration « Android TV Remote », mettre l'entité `remote.…` de la
 ## Comment les titres sont choisis
 
 - Seuls les titres **inclus dans l'abonnement** sont proposés, jamais ceux en location ou à l'achat. La disponibilité est revérifiée pour chaque titre.
+- Le **questionnaire** (« Mes goûts ») donne le point de départ : une réponse sur un genre pèse autant que quatre titres notés.
+- Jusqu'à trois propositions sur douze viennent de genres sur lesquels l'app ne sait encore rien.
 - « J'ai aimé », « Pas pour moi » et « À voir » orientent les propositions suivantes. « Déjà vu » retire seulement le titre.
 - **En famille** ne garde que les titres classés tous publics ou 10 ans en France, à défaut l'équivalent américain. Un titre sans classement connu est écarté.
 - **Court** : film de 1 h 40 au plus, ou épisodes de 35 minutes au plus.
