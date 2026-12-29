@@ -20,8 +20,10 @@ from pathlib import Path, PurePosixPath
 import aiohttp
 from aiohttp import web
 
+from album import Album, AlbumError
 import cards
 from edits import Edits
+import frame
 import memories
 from nas import Nas, NasError
 import quiz
@@ -49,6 +51,8 @@ LIST_EVERY_S = 3600  # reading the folders wakes the disk of the NAS
 SHA1 = re.compile(r"[0-9a-f]{40}")
 BACKUP = r"{name:photos-\d{4}-\d\d-\d\d\.db\.gz}"
 BACKUP_DAYS, BACKUP_WEEKS = 7, 4
+FRAME_DAY = 4  # of the next month: the PC had time to sort the last photos
+FRAME_RETRY_S = 6 * 3600
 KINDS = ("thumb", "view")
 CAST_APP = "CC1AD845"  # the plain media receiver that shows our pictures
 TV_VIDEOS = {".mp4", ".m4v"}  # what this receiver can play
@@ -80,6 +84,8 @@ class App:
         self.memory, self.memory_key = None, None
         self.search = Search(ROOT)
         self.uploads, self.fetching = {}, {}
+        self.album = Album(DATA, options.get("google_client_id") or "", options.get("google_client_secret") or "")
+        self.frame_task, self.frame_tried, self.frame_error = None, 0.0, None
         self.tv, self.tv_task, self.cards = None, None, {}
         self.session = None
         key = DATA / "tv_key"
@@ -99,11 +105,81 @@ class App:
                 self.nas_error = str(error) or type(error).__name__
                 log.warning("NAS : %s", self.nas_error)
             await self.publish()
+            self.frame_due()
             self.wake.clear()
             try:
                 await asyncio.wait_for(self.wake.wait(), 60)
             except asyncio.TimeoutError:
                 pass
+
+    # ----- photo frame -----
+
+    def frame_due(self, now=None):
+        """Once a month, by itself, after the owner sent the first one. A failure is tried again later."""
+        now = now or datetime.now()
+        if (self.album.linked and self.album.saved.get("month") and self.album.saved["month"] < frame.before(now) and now.day >= FRAME_DAY
+                and time.time() - self.frame_tried > FRAME_RETRY_S and not (self.frame_task and not self.frame_task.done())):
+            self.frame_tried = time.time()
+            self.frame_task = asyncio.create_task(self.frame_month(frame.before(now)))
+
+    def frame_photos(self, month):
+        return frame.choose(ROOT / "snapshot.db", month, set(self.store.favorites()), self.thrown() | self.store.off_frame())
+
+    async def frame_month(self, month):
+        """Fills the album, and tells the phone when it could not."""
+        try:
+            photos = self.frame_photos(month)
+            result = await self.album.replace(self.session, month, photos, lambda sha1: frame.reduced(ROOT / "view", sha1)) if photos else self.album.save(month=month)
+            self.frame_error = None
+            log.info("Cadre photo, %s : %s", month, result or "aucune photo, l'album ne change pas")
+            return result
+        except Exception as error:
+            text = str(error) if isinstance(error, (AlbumError, frame.FrameError)) else "erreur inattendue"
+            log.warning("Cadre photo : %s", error or type(error).__name__)
+            if text != self.frame_error:
+                self.news.append({"kind": "probleme", "title": "Cadre photo", "message": text})
+            self.frame_error = text
+            return None
+
+    async def api_frame(self, request):
+        month = request.query.get("month") or frame.before(datetime.now())
+        try:
+            photos, error = self.frame_photos(month), None
+        except frame.FrameError as wrong:
+            photos, error = [], str(wrong)
+        saved = self.album.saved
+        return web.json_response({"month": month, "photos": photos, "error": error or self.frame_error, "configured": self.album.configured, "linked": self.album.linked,
+                                  "sent": saved.get("month"), "sent_at": saved.get("sent_at"), "address": saved.get("address"), "busy": bool(self.frame_task and not self.frame_task.done())})
+
+    async def api_frame_off(self, request):
+        data = await request.json()
+        sha1, off = data["sha1"], data["off"]
+        if not isinstance(off, bool) or not isinstance(sha1, str) or not SHA1.fullmatch(sha1):
+            raise ValueError
+        self.store.set_off_frame(sha1, off)
+        return web.json_response({})
+
+    async def api_frame_link(self, request):
+        data = await request.json()
+        try:
+            if "address" not in data:
+                return web.json_response({"address": self.album.ask()})
+            await self.album.answer(self.session, str(data["address"])[:4000])
+        except AlbumError as error:
+            raise web.HTTPBadRequest(text=str(error)) from error
+        self.frame_error = None
+        return web.json_response({})
+
+    async def api_frame_send(self, request):
+        month = str((await request.json())["month"])
+        if not frame.MONTH.fullmatch(month):
+            raise ValueError
+        if not self.album.linked:
+            raise web.HTTPBadRequest(text="Google Photos n'est pas relié.")
+        if not (self.frame_task and not self.frame_task.done()):
+            self.frame_error = None
+            self.frame_task = asyncio.create_task(self.frame_month(month))
+        return web.json_response({})
 
     async def nas_round(self):
         if not self.nas.configured:
@@ -1050,8 +1126,9 @@ class App:
         app = web.Application(middlewares=[self.ingress_only])
         sha1 = r"{sha1:[0-9a-f]{40}}"
         app.add_routes([
-            web.get("/", self.index), web.get("/{file:(?:stories|junk|search|play|memories|correct|pets|recent|leaflet)\\.(?:js|css)}", self.script), web.get("/api/others", self.api_others), web.get("/api/state", self.api_state), web.get("/api/library", self.api_library), web.post("/api/search", self.api_search),
-            web.get("/api/similar/" + sha1, self.api_similar), web.post("/api/favorite", self.api_favorite), web.get("/api/quiz", self.api_quiz),
+            web.get("/", self.index), web.get("/{file:(?:stories|junk|search|play|memories|correct|pets|recent|frame|leaflet)\\.(?:js|css)}", self.script), web.get("/api/others", self.api_others), web.get("/api/state", self.api_state), web.get("/api/library", self.api_library), web.post("/api/search", self.api_search),
+            web.get("/api/similar/" + sha1, self.api_similar), web.post("/api/favorite", self.api_favorite), web.get("/api/frame", self.api_frame), web.post("/api/frame/off", self.api_frame_off),
+            web.post("/api/frame/link", self.api_frame_link), web.post("/api/frame/send", self.api_frame_send), web.get("/api/quiz", self.api_quiz),
             web.get(r"/portrait/{person:\d+}/{year:\d{4}}", self.api_portrait), web.post("/api/films", self.api_film_ask),
             web.post(r"/api/films/{year:\d{4}}/cancel", self.api_film_cancel), web.get(r"/film/{year:\d{4}}", self.api_film), web.post("/api/tv/show", self.tv_show),
             web.get("/{kind:thumb|view}/" + sha1, self.image), web.get(r"/face/{id:\d+}", self.face),

@@ -100,6 +100,36 @@ async def main():
     check("questions : les quatre sortes", len(kinds) == 4, kinds)
     check("âges", [quiz.age_text("2014-03-05", d) for d in ("2014-03-06", "2014-07-05", "2016-03-04", "2016-03-05")] == ["naissance", "4 mois", "23 mois", "2 ans"])
 
+    print("--- Cadre photo")
+    import frame
+    try:
+        frame.choose(file, "2018-01")
+        check("sans notes du PC : refusé", False)
+    except frame.FrameError as error:
+        check("sans notes du PC : refusé", "allume-le" in str(error))
+    with closing(sqlite3.connect(file)) as db, db:
+        db.execute("CREATE TABLE frame(sha1 TEXT PRIMARY KEY, score REAL)")
+        for n in range(200, 270):  # 60 the same day, 10 on other days
+            day = 5 if n < 260 else n - 250
+            db.execute("INSERT INTO photos VALUES(?,?,1000,?,1,'A',NULL,NULL,1,0)", (h(n), f"A/{n}.jpg", f"2026-11-{day:02} 10:00:{n % 60:02}"))
+            if n != 269:  # looks private: the PC gave it no mark
+                db.execute("INSERT INTO frame VALUES(?,?)", (h(n), 0.4 if n >= 260 else 0.8 if n == 200 else 0.5))
+    chosen = frame.choose(file, "2026-11", {h(259)}, {h(261)})
+    check("30 photos, dans l'ordre du mois", len(chosen) == len(set(chosen)) == 30 and chosen.index(h(200)) < chosen.index(h(260)), len(chosen))
+    check("les autres jours ont leur place", {h(n) for n in (260, *range(262, 269))} <= set(chosen))
+    check("favori pris, photo jetée ou intime jamais", h(259) in chosen and not {h(261), h(269)} & set(chosen))
+    check("mois sans photo, mois invalide", frame.choose(file, "2025-01") == [])
+    for n in range(200, 270):
+        if n != 262:  # the picture never came
+            picture = root / "view" / h(n)[:2] / f"{h(n)}.jpg"
+            picture.parent.mkdir(parents=True, exist_ok=True)
+            Image.new("RGB", (1920, 1080), (n % 250, 90, 100)).save(picture, exif=b"Exif\0\0MM\0*\0\0\0\x08\0\0\0\0\0\0")
+    with Image.open(io.BytesIO(frame.reduced(root / "view", h(200)))) as image:
+        check("copies réduites, sans détail de l'original", image.size == (1280, 720) and not image.getexif() and "exif" not in image.info)
+    check("photo jamais arrivée sur le Pi : passée", frame.reduced(root / "view", h(262)) is None)
+    from datetime import datetime
+    check("mois d'avant", [frame.before(datetime(2027, m, 5)) for m in (1, 2, 12)] == ["2026-12", "2027-01", "2027-11"])
+
     print("--- Images pour la TV")
     face = cards.crop(root / "view" / h(1)[:2] / f"{h(1)}.jpg", .02, .98, .4)
     for name, data in {"titre": cards.title("Quiz photo", "Dix questions"), "année": cards.year(face, 2018, "2 ans"),
@@ -287,6 +317,97 @@ async def main():
         check("animal à retirer", (await post("/api/edits", {"kind": "pet", "remove": True, "ref": "p4", "name": "Tom"}))[0] == 200)
         bad = [{**new, "since": "2019"}, {**new, "remove": 1}, {**new, "name": ""}, {**new, "ref": "x"}, {"kind": "pet", "remove": True, "name": "Tom"}]
         check("demandes abîmées refusées", [(await post("/api/edits", b))[0] for b in bad] == [400] * 5)
+
+        print("--- Album du cadre photo")
+        from urllib.parse import parse_qs, urlsplit
+
+        import album
+        google = {"albums": {}, "items": 0, "calls": [], "down": False, "expired": False}
+
+        async def token(request):
+            form = await request.post()
+            google["calls"].append(form["grant_type"])
+            if form["grant_type"] == "refresh_token" and google["expired"]:
+                return web.json_response({"error": "invalid_grant"}, status=400)
+            good = form["grant_type"] == "refresh_token" or album.base64.urlsafe_b64encode(hashlib.sha256(form["code_verifier"].encode()).digest()).rstrip(b"=").decode() == google["challenge"]
+            return web.json_response({"access_token": "a", "refresh_token": "r", "expires_in": 3600, "scope": album.SCOPES}) if good else web.json_response({"error": "invalid_grant"}, status=400)
+
+        async def new_album(request):
+            google["albums"]["al"] = []
+            return web.json_response({"id": "al", "productUrl": "https://photos.google.com/lr/album/al"})
+
+        async def upload(request):
+            google["items"] += 1
+            return web.Response(text=f"t{google['items']}")
+
+        async def create(request):
+            body = await request.json()
+            if body["albumId"] not in google["albums"]:
+                return web.json_response({"error": {"message": "no album"}}, status=404)
+            tokens = [i["simpleMediaItem"]["uploadToken"] for i in body["newMediaItems"]]
+            google["albums"]["al"] += ["m" + t for t in tokens]
+            return web.json_response({"newMediaItemResults": [{"uploadToken": t, "mediaItem": {"id": "m" + t}} for t in tokens]})
+
+        async def remove(request):
+            ids = (await request.json())["mediaItemIds"]
+            if google["down"]:
+                return web.json_response({"error": {"message": "down"}}, status=500)
+            if not set(ids) <= set(google["albums"]["al"]):
+                return web.json_response({"error": {"message": "unknown"}}, status=400)
+            google["albums"]["al"] = [i for i in google["albums"]["al"] if i not in ids]
+            return web.json_response({})
+        fake = web.Application()
+        fake.add_routes([web.post("/token", token), web.post("/v1/albums", new_album), web.post("/v1/uploads", upload), web.post("/v1/mediaItems:batchCreate", create), web.post("/v1/albums/al:batchRemoveMediaItems", remove)])
+        runner = web.AppRunner(fake, access_log=None)
+        await runner.setup()
+        await web.TCPSite(runner, "127.0.0.1", 18095).start()
+        check("sans identifiant Google : refusé", (await post("/api/frame/link", {}))[0] == 400 and not (await get(PAGE + "/api/frame"))[1]["configured"])
+        app.album = album.Album(work / "data", "id", "secret", "http://127.0.0.1:18095", "http://127.0.0.1:18095/v1")
+        asked = parse_qs(urlsplit((await post("/api/frame/link", {}))[1]["address"]).query)
+        google["challenge"] = asked["code_challenge"][0]
+        check("droits demandés : ajouter et modifier ses propres photos, rien d'autre", len(asked["scope"][0].split()) == 2 and "readonly" not in asked["scope"][0])
+        check("réponse d'une autre demande refusée", (await post("/api/frame/link", {"address": "http://127.0.0.1:53682/?state=x&code=c"}))[0] == 400 and not app.album.linked)
+        check("compte relié", (await post("/api/frame/link", {"address": f"http://127.0.0.1:53682/?state={asked['state'][0]}&code=c"}))[0] == 200 and app.album.linked)
+        app.frame_due(datetime(2026, 12, 5))
+        check("rien ne part avant le premier envoi à la main", app.frame_task is None)
+        with closing(sqlite3.connect(file)) as db, db:
+            for n in range(300, 330):
+                db.execute("INSERT INTO photos VALUES(?,?,1000,?,1,'A',NULL,NULL,1,0)", (h(n), f"A/{n}.jpg", f"2026-12-{n % 28 + 1:02} 10:00:00"))
+                db.execute("INSERT INTO frame VALUES(?,.5)", (h(n),))
+                picture = root / "view" / h(n)[:2] / f"{h(n)}.jpg"
+                picture.parent.mkdir(parents=True, exist_ok=True)
+                Image.new("RGB", (640, 480)).save(picture)
+        shown = (await get(PAGE + "/api/frame?month=2026-11"))[1]["photos"]
+        await post("/api/frame/off", {"sha1": shown[0], "off": True})
+        check("photo écartée jamais proposée", shown[0] not in (await get(PAGE + "/api/frame?month=2026-11"))[1]["photos"])
+        check("premier envoi", (await post("/api/frame/send", {"month": "2026-11"}))[0] == 200)
+        await app.frame_task
+        first = list(google["albums"]["al"])
+        check("album rempli", len(first) in (29, 30) and app.album.saved["month"] == "2026-11", len(first))
+        app.frame_due(datetime(2027, 1, 3))
+        check("on attend le 4 du mois", app.frame_task.done())
+        google["albums"]["al"].remove(first[3])  # deleted by hand in Google Photos
+        google["down"] = True
+        app.frame_due(datetime(2027, 1, 4))
+        await app.frame_task
+        check("retrait impossible : signalé, et rien n'est perdu", app.frame_error and app.news[-1]["kind"] == "probleme" and app.album.saved["month"] == "2026-11" and len(google["albums"]["al"]) > 30)
+        sent, task = google["items"], app.frame_task
+        app.frame_due(datetime(2027, 1, 4))
+        check("pas d'essai en boucle", app.frame_task is task)
+        google["down"], app.frame_tried = False, 0
+        app.frame_due(datetime(2027, 1, 4))
+        await app.frame_task
+        now = google["albums"]["al"]
+        check("mois suivant : les photos sont remplacées", len(now) == 15 and not set(now) & set(first) and app.album.saved["month"] == "2026-12", len(now))
+        check("aucune photo envoyée deux fois", google["items"] == sent)
+        app.frame_tried = 0
+        app.frame_due(datetime(2027, 1, 20))
+        check("une seule fois par mois", google["items"] == sent and app.frame_task.done())
+        google["expired"], app.album.access = True, None
+        await post("/api/frame/send", {"month": "2026-11"})
+        await app.frame_task
+        check("accord expiré : dit, et à relier", "expiré" in (app.frame_error or "") and not app.album.linked, app.frame_error)
+        check("les secrets ne sortent pas de l'app", "secret" not in json.dumps((await get(PAGE + "/api/frame"))[1]))
 
         print("--- Copies de la base")
         import gzip

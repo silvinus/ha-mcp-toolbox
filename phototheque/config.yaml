@@ -1,5 +1,5 @@
 name: Photothèque
-version: "0.11.0"
+version: "0.12.0"
 slug: phototheque
 description: Dépôt de photos, synchro avec le NAS, tri par le PC et diaporama sur la TV
 url: https://github.com/silvinus/ha-mcp-toolbox
@@ -30,9 +30,13 @@ options:
   pc_token: ""
   lan_url: ""
   drop_folder: Nouvelles photos
+  google_client_id: ""
+  google_client_secret: ""
 schema:
   nas_host: str?
   nas_user: str
   pc_token: password?
   lan_url: match(^(https?://[^/]+)?$)?
   drop_folder: str
+  google_client_id: str?
+  google_client_secret: password?

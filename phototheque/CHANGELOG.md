@@ -1,5 +1,9 @@
 # Journal
 
+## 0.12.0
+
+- Cadre photo : chaque mois, le Pi choisit les plus belles photos du mois passé et remplace celles d'un album Google Photos, que le PC soit allumé ou non. Les papiers, les vues presque identiques et les photos qui semblent intimes sont écartés, et on peut retirer une photo dans « Ajouter ».
+
 ## 0.11.0
 
 - Onglet « Derniers ajouts » : les photos par jour d'arrivée, avec les personnes, le lieu et l'album où elles sont rangées. L'onglet indique combien sont nouvelles depuis ta dernière visite.

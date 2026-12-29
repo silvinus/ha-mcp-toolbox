@@ -43,6 +43,7 @@ class Store:
             " sorted INTEGER NOT NULL DEFAULT 0, missing INTEGER NOT NULL DEFAULT 0, added REAL NOT NULL)")
         self.db.execute("CREATE INDEX IF NOT EXISTS files_sha1 ON files(sha1)")
         self.db.execute("CREATE TABLE IF NOT EXISTS favorites(sha1 TEXT PRIMARY KEY, at REAL NOT NULL)")
+        self.db.execute("CREATE TABLE IF NOT EXISTS off_frame(sha1 TEXT PRIMARY KEY)")  # refused for the photo frame
         self.db.execute("CREATE TABLE IF NOT EXISTS films(year INTEGER PRIMARY KEY, music TEXT NOT NULL, at REAL NOT NULL, error TEXT)")  # asked to the PC
 
     def favorites(self):
@@ -54,6 +55,13 @@ class Store:
                 self.db.execute("INSERT OR IGNORE INTO favorites VALUES(?,?)", (sha1, time.time()))
             else:
                 self.db.execute("DELETE FROM favorites WHERE sha1=?", (sha1,))
+
+    def off_frame(self):
+        return {r[0] for r in self.db.execute("SELECT sha1 FROM off_frame")}
+
+    def set_off_frame(self, sha1, off):
+        with self.db:
+            self.db.execute("INSERT OR IGNORE INTO off_frame VALUES(?)" if off else "DELETE FROM off_frame WHERE sha1=?", (sha1,))
 
     def local_file(self, sha1):
         return self.inbox / sha1

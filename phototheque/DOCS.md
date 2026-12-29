@@ -23,6 +23,17 @@ L'onglet *Recherche* compare la phrase à la description chiffrée que le PC a f
 
 Publier `{"player": "media_player.salon", "text": "Zélie à la plage"}` sur `phototheque/tv/commande` montre le résultat sur l'écran. Le texte peut aussi parler de souvenirs, de favoris, d'un film (« le film 2026 »), d'un quiz, ou de quelqu'un « qui grandit ». La phrase à répondre est publiée sur `phototheque/tv/reponse`. Une automatisation avec un déclencheur de conversation suffit pour l'assistant vocal.
 
+## Cadre photo
+
+Un Nest Hub n'affiche que des albums Google Photos. L'app en tient un, « Cadre photo » : à partir du 4 de chaque mois, elle y met jusqu'à 30 photos du mois passé et retire les précédentes. Le premier envoi se fait à la main, dans *Ajouter* > *Cadre photo*, où l'on peut aussi écarter une photo.
+
+- Le PC note les photos quand il les trie, le Pi fait le reste. Une photo pas encore triée ne peut pas être choisie.
+- Les copies envoyées sont réduites (1280 pixels), sans position, date ni appareil.
+- L'app demande à Google le droit d'ajouter des photos et de modifier ce qu'elle a ajouté. Elle ne voit pas le reste du compte.
+- **Google ne permet à aucune app d'effacer une photo.** Celles qui sortent de l'album restent dans le compte (environ 5 à 10 Mo par mois) : elles s'appellent `cadre-…` et s'effacent à la main.
+
+Pour relier : dans un projet Google Cloud, activer *Photos Library API*, publier l'écran d'accord, créer un identifiant OAuth de type *Application de bureau*, puis mettre l'identifiant et le code secret dans la configuration de l'app.
+
 ## Carte
 
 Le fond de carte vient d'OpenStreetMap : leurs serveurs voient les zones affichées. Les photos et leurs positions restent sur le Pi.
