@@ -1,5 +1,5 @@
 name: MCP Toolbox
-version: "0.3.2"
+version: "0.3.3"
 slug: mcp_toolbox
 description: Serveur MCP générique (tools en plugins) pour Claude et les LLM de Home Assistant
 url: https://github.com/silvinus/ha-mcp-toolbox
@@ -12,10 +12,11 @@ init: false
 homeassistant_api: true
 services:
   - mqtt:want
+# 8765 stays unpublished on purpose: it is the port that lets Home Assistant in without a token.
 ports:
-  8765/tcp: 8765
+  8766/tcp: 8765
 ports_description:
-  8765/tcp: MCP (Streamable HTTP /mcp, SSE /sse, assistant vocal /ha/sse)
+  8766/tcp: MCP, jeton obligatoire (Streamable HTTP /mcp, SSE /sse, assistant vocal /ha/sse)
 map:
   - share:ro
 watchdog: tcp://[HOST]:[PORT:8765]

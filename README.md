@@ -3,7 +3,7 @@
 Serveur MCP générique hébergé sur le Raspberry Pi (HAOS). Il sert les mêmes tools à Claude et aux LLM de Home Assistant (agent Ollama).
 
 - Endpoints : `http://<pi>:8765/mcp` (Streamable HTTP) et `http://<pi>:8765/sse` (SSE)
-- Auth : les réseaux de `trusted_networks` (par défaut le réseau interne de HA, `172.30.32.0/23`) passent sans token. Tous les autres envoient `Authorization: Bearer <token>`.
+- Auth : `Authorization: Bearer <token>` pour tout ce qui passe par l'adresse du Pi (réseau local, Tailscale). Seul HA passe sans token : il joint l'app par son nom interne (`http://<hostname-app>:8765`), un port qui n'est pas publié, et son réseau est dans `trusted_networks` (par défaut `172.30.32.0/23`).
 
 ## Ajouter un tool
 
